@@ -184,7 +184,13 @@ function doPost(e) {
     if (action === 'foto_evento') return json_(fotoEvento_(body));
     if (action === 'riposi_regola') return json_(riposiRegola_(body));
     if (action === 'chiave_vocale') return json_(chiaveVocale_(body));
-    if (action === 'vocale') { daSegnare = 'Da_Fare'; var io = userFromToken_(body.token); if (!io) return json_({ error: 'Esci e rientra con il tuo PIN.', auth: true }); return json_(aggiungiVocale_(io, body.testo)); }
+    if (action === 'vocale') {
+      var io = userFromToken_(body.token);
+      if (!io) return json_({ error: 'Esci e rientra con il tuo PIN.', auth: true });
+      var rv = aggiungiVocale_(io, body.testo, body.tipo);
+      daSegnare = rv.scheda || null;
+      return json_(rv);
+    }
 
     var nome = body.sheet;
     if (!nome || !SCHEMA[nome]) return json_({ error: 'Scheda non valida' });
@@ -469,8 +475,8 @@ function vocaleDaSiri_(p) {
     var me = getUser_(nome);
     if (!me) return 'Utente non trovato.';
     lock.waitLock(20000);
-    var r = aggiungiVocale_(me, p.testo);
-    segnaModifica_('Da_Fare');
+    var r = aggiungiVocale_(me, p.testo, p.tipo);
+    if (r.scheda) segnaModifica_(r.scheda);
     return r.error || r.messaggio;
   } catch (err) {
     return 'Errore: ' + err.message;
@@ -521,7 +527,8 @@ function capisciVocale_(testo) {
   out.testo = s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
   return out;
 }
-function aggiungiVocale_(me, testo) {
+function aggiungiVocale_(me, testo, tipo) {
+  if (tipo === 'ordine' || (!tipo && /^\s*(ordin[aei]|ordine)\b/i.test(String(testo)))) return aggiungiOrdineVocale_(me, testo);
   var c = capisciVocale_(testo);
   if (!c.testo) return { error: 'Non ho capito cosa aggiungere. Riprova, ad esempio: "ragù 5 kg per domani".' };
   var cucina = me.reparto === 'cucina' || /preparazion/i.test(String(testo));
@@ -533,7 +540,75 @@ function aggiungiVocale_(me, testo) {
   if (c.entro) dettagli.push('per ' + giornoIt_(c.entro));
   if (c.per) dettagli.push('a ' + c.per);
   if (c.urgente) dettagli.push('urgente');
-  return { ok: true, messaggio: 'Aggiunto ' + (cucina ? 'alle preparazioni' : 'alle cose da fare') + ': ' + c.testo + (dettagli.length ? ' (' + dettagli.join(', ') + ')' : '') + '.' };
+  return { ok: true, scheda: 'Da_Fare', messaggio: 'Aggiunto ' + (cucina ? 'alle preparazioni' : 'alle cose da fare') + ': ' + c.testo + (dettagli.length ? ' (' + dettagli.join(', ') + ')' : '') + '.' };
+}
+
+// ---------- ORDINI A VOCE ("Metro pane da toast 6 confezioni") ----------
+var FORNITORI_VOCE = { cucina: ['Metro', 'Pregis', 'Fruttarolo'], sala: ['Partesa', 'New Catering', 'Vini'] };
+var NUMERI_VOCE = { 'un': '1', 'uno': '1', 'una': '1', 'due': '2', 'tre': '3', 'quattro': '4', 'cinque': '5', 'sei': '6', 'sette': '7', 'otto': '8', 'nove': '9', 'dieci': '10',
+  'undici': '11', 'dodici': '12', 'quindici': '15', 'venti': '20', 'trenta': '30', 'mezzo': '½', 'mezza': '½', 'qualche': 'qualche' };
+var UNITA_VOCE = 'kg|chili|chilo|kili|kilo|chilogrammi|grammi|gr|g|etti|etto|litri|litro|lt|l|casse|cassa|confezioni|confezione|pacchi|pacco|pacchetti|pacchetto|cartoni|cartone|latte|latta|bottiglie|bottiglia|pezzi|pezzo|scatole|scatola|vaschette|vaschetta|sacchi|sacco|buste|busta|forme|forma|mazzi|mazzo|cespi|cespo|barattoli|barattolo|vasetti|vasetto|rotoli|rotolo|fusti|fusto|cassette|cassetta|teglie|teglia|dozzine|dozzina';
+function capisciOrdineVocale_(testo, reparto) {
+  var t = ' ' + String(testo || '').toLowerCase().replace(/[.!?]+$/, '').replace(/,/g, ' ').replace(/\s+/g, ' ') + ' ';
+  var out = { fornitore: '', quantita: '', prodotto: '' };
+  // Fornitore: quelli del reparto + quelli del catalogo
+  var nomi = (reparto === 'sala' ? FORNITORI_VOCE.sala : reparto === 'cucina' ? FORNITORI_VOCE.cucina : FORNITORI_VOCE.cucina.concat(FORNITORI_VOCE.sala)).slice();
+  try { readRows_('Catalogo_Fornitori').forEach(function (r) { var f = String(r.Fornitore || '').trim(); if (f && nomi.indexOf(f) === -1) nomi.push(f); }); } catch (e) {}
+  nomi.sort(function (a, b) { return b.length - a.length; });
+  for (var i = 0; i < nomi.length; i++) {
+    var re = new RegExp('\\s(?:da |dal |dalla |al |alla |a |per |di |del |della )?' + nomi[i].toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s');
+    if (re.test(t)) { out.fornitore = nomi[i]; t = t.replace(re, ' '); break; }
+  }
+  // Quantità: "6 confezioni", "sei confezioni di", "4 kg", "mezzo chilo", oppure solo un numero
+  var num = '(\\d+(?:[.,]\\d+)?|' + Object.keys(NUMERI_VOCE).join('|') + ')';
+  var reQ = new RegExp('\\s' + num + '\\s(' + UNITA_VOCE + ')(?:\\sdi)?\\s');
+  var m = t.match(reQ);
+  if (m) {
+    out.quantita = (NUMERI_VOCE[m[1]] || m[1].replace('.', ',')) + ' ' + m[2];
+    t = t.replace(m[0], ' ');
+  } else {
+    var m2 = t.match(/\s(\d+(?:[.,]\d+)?)\s/);
+    if (m2) { out.quantita = m2[1]; t = t.replace(m2[0], ' '); }
+  }
+  // Parole di comando
+  var FILLER = ['ehi siri', 'hey siri', 'mi', 'puoi', 'aggiungimi', 'aggiungi', 'metti', 'segna', 'scrivi', 'ordina', 'ordinare', 'ordine', 'ordini', 'agli ordini', 'negli ordini',
+    'da ordinare', 'serve', 'servono', 'ci serve', 'ci servono', 'manca', 'mancano', 'è finito', 'è finita', 'sono finiti', 'finito', 'finita', 'nella lista', 'in lista', 'lista', 'di', 'del', 'della', 'dei', 'delle', 'il', 'lo', 'la', "l'", 'i', 'gli', 'le', 'un', 'una', 'uno'];
+  var s = t.trim(), cambiato = true;
+  while (cambiato) {
+    cambiato = false;
+    for (var k = 0; k < FILLER.length; k++) {
+      var f = FILLER[k];
+      if (s === f) { s = ''; cambiato = true; break; }
+      if (s.indexOf(f + ' ') === 0 || (f.slice(-1) === "'" && s.indexOf(f) === 0)) { s = s.slice(f.length).trim(); cambiato = true; break; }
+    }
+  }
+  s = s.replace(/\s+(da|dal|al|a|per|di|e)$/g, '').replace(/\s{2,}/g, ' ').trim();
+  out.prodotto = s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+  return out;
+}
+function aggiungiOrdineVocale_(me, testo) {
+  var rep = me.reparto === 'cucina' ? 'cucina' : me.reparto === 'sala' ? 'sala' : '';
+  var c = capisciOrdineVocale_(testo, rep);
+  if (!c.prodotto) return { error: 'Non ho capito il prodotto. Riprova, ad esempio: "Metro pane da toast 6 confezioni".' };
+  if (!rep) rep = FORNITORI_VOCE.sala.indexOf(c.fornitore) !== -1 ? 'sala' : 'cucina';
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Scorte');
+  var dove = (c.fornitore ? c.fornitore : 'Altro');
+  // Già in lista? Aggiorno la quantità invece di doppiare
+  var gia = readRows_('Scorte').filter(function (r) {
+    return String(r.Stato || '').toLowerCase().indexOf('risolt') !== 0 && String(r.Prodotto || '').trim().toLowerCase() === c.prodotto.toLowerCase() &&
+      String(r.Fornitore || '').trim().toLowerCase() === c.fornitore.toLowerCase() && (String(r.Reparto || '').toLowerCase() === 'cucina' ? 'cucina' : 'sala') === rep;
+  })[0];
+  if (gia) {
+    if (c.quantita && gia.ID) {
+      var riga = findRow_(sh, { id: gia.ID });
+      if (riga > 0) sh.getRange(riga, ensureHeaders_(sh, ['Quantità']).indexOf('Quantità') + 1).setNumberFormat('@').setValue(c.quantita);
+      return { ok: true, scheda: 'Scorte', messaggio: c.prodotto + ' era già negli ordini ' + dove + ': quantità aggiornata a ' + c.quantita + '.' };
+    }
+    return { ok: true, scheda: 'Scorte', messaggio: c.prodotto + ' è già negli ordini ' + dove + '.' };
+  }
+  appendObj_(sh, { ID: Date.now() + '-' + Math.floor(Math.random() * 10000), Data: Utilities.formatDate(new Date(), 'Europe/Rome', 'yyyy-MM-dd'), 'Segnalato da': me.nome,
+    Fornitore: c.fornitore, Prodotto: c.prodotto, 'Quantità': c.quantita, Note: '', Stato: 'da ordinare', Reparto: rep });
+  return { ok: true, scheda: 'Scorte', messaggio: 'Aggiunto agli ordini ' + dove + ': ' + c.prodotto + (c.quantita ? ' (' + c.quantita + ')' : '') + '.' };
 }
 
 // ---------- FERIE E PERMESSI ----------

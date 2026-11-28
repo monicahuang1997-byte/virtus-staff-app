@@ -4038,6 +4038,12 @@
       'Aggiungi l\'azione <b>Mostra risultato</b>: Siri ti leggerà la conferma.',
       'Tocca <b>Fine</b>. Prova: <i>"Ehi Siri, Preparazione"</i> → <i>"ragù 5 kg per domani"</i>.'
     ];
+    var passiOrdine = [
+      'Nell\'app <b>Comandi</b> tieni premuto il comando <b>Preparazione</b> e scegli <b>Duplica</b>.',
+      'Apri la copia, tocca il nome in alto e chiamala <b>Ordine</b>.',
+      'Nell\'azione <b>Testo</b> tocca alla fine, dopo la variabile blu, e scrivi <b>&amp;tipo=ordine</b> (senza spazi).',
+      'Tocca <b>Fine</b>. Prova: <i>"Ehi Siri, Ordine"</i> → <i>"Metro pane da toast 6 confezioni"</i>.'
+    ];
     var box = url ? '<div class="as-card"><div class="as-title">Il tuo indirizzo personale</div>' +
         '<div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;word-break:break-all;background:var(--input);border-radius:10px;padding:10px;margin-top:6px;">' + esc(url) + '</div>' +
         '<button class="btn-submit" onclick="App.siriCopia()">' + (state.siriCopiato ? 'Copiato ✓' : 'Copia indirizzo') + '</button>' +
@@ -4045,9 +4051,11 @@
       : '<div class="as-card"><div class="as-item-sub" style="font-size:14px;">Per prima cosa crea il tuo indirizzo personale per Siri.</div>' +
         '<button class="btn-submit" onclick="App.siriChiave()">' + (state.busy ? 'Un attimo…' : 'Crea il mio indirizzo') + '</button></div>';
     return '<div>' + renderTopBar('Collega Siri') +
-      '<div class="as-card"><div class="as-title">Aggiungi preparazioni a voce</div><div class="as-item-sub" style="font-size:13.5px;">Dici <i>"Ehi Siri, Preparazione"</i>, poi per esempio <i>"ragù 5 kg per domani"</i>, <i>"brodo per Hossain urgente"</i>. Capisce oggi, domani, i giorni della settimana, "urgente" e "per" + nome.</div></div>' +
+      '<div class="as-card"><div class="as-title">Preparazioni e ordini a voce</div><div class="as-item-sub" style="font-size:13.5px;">Dici <i>"Ehi Siri, Preparazione"</i>, poi per esempio <i>"ragù 5 kg per domani"</i>, <i>"brodo per Hossain urgente"</i>. Capisce oggi, domani, i giorni della settimana, "urgente" e "per" + nome.</div></div>' +
       box + (url ? '<div class="section-label">Come creare il comando (una volta sola)</div><div class="as-card"><ol style="margin:0;padding-left:20px;line-height:1.55;font-size:14px;">' +
-      passi.map(function(x){ return '<li style="margin-bottom:8px;">' + x + '</li>'; }).join('') + '</ol></div>' : '') + '</div>';
+      passi.map(function(x){ return '<li style="margin-bottom:8px;">' + x + '</li>'; }).join('') + '</ol></div>' +
+      '<div class="section-label">Secondo comando: Ordine (30 secondi)</div><div class="as-card"><div class="as-item-sub" style="font-size:13.5px;margin-bottom:8px;">Per aggiungere agli ordini: fornitore, prodotto e quantità, es. <i>"Fruttarolo limoni 3 kg"</i>. Se il prodotto è già in lista aggiorna la quantità.</div><ol style="margin:0;padding-left:20px;line-height:1.55;font-size:14px;">' +
+      passiOrdine.map(function(x){ return '<li style="margin-bottom:8px;">' + x + '</li>'; }).join('') + '</ol></div>' : '') + '</div>';
   }
   function siriChiave(){
     if (state.busy) return;
@@ -4761,7 +4769,16 @@
     var text = rawText.toLowerCase().trim();
     var feedback = 'Non ho capito il comando, riprova.';
     var vaiA = text.indexOf('vai a') !== -1 || text.indexOf('apri') !== -1;
-    var perOrdini = /scort|ordin|metro|pregis|fruttarolo/.test(text);
+    var perOrdini = /scort|ordin|metro|pregis|fruttarolo|partesa|catering/.test(text);
+    if (!vaiA && perOrdini) {
+      state.voiceFeedback = 'Aggiungo…'; state.busy = true; render();
+      apiPost({ action: 'vocale', tipo: 'ordine', testo: rawText.replace(/^\s*scort[ae]\s*/i, '') }).then(function(res){
+        state.busy = false;
+        state.voiceFeedback = res && res.messaggio ? '✅ ' + res.messaggio : ((res && res.error) || 'Non sono riuscito ad aggiungere, riprova.');
+        reload('Scorte'); render();
+      });
+      return;
+    }
     if (!vaiA && ((soloCucina() && !perOrdini) || /preparazion|^(aggiungi )?(alle |nelle )?cose da fare|^da fare|^ricordami/.test(text))) {
       state.voiceFeedback = 'Aggiungo…'; state.busy = true; render();
       apiPost({ action: 'vocale', testo: rawText }).then(function(res){
