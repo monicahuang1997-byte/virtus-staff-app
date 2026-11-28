@@ -25,7 +25,7 @@ var TOKEN_DAYS = 30;
 
 // Schede e colonne che l'app si aspetta
 var SCHEMA = {
-  Utenti:             ['Nome', 'Ruolo', 'Pin', 'Gestisce turni', 'Tipo', 'Ore contratto', 'Telefono', 'Giorni ferie anno', 'Ore permesso anno'],
+  Utenti:             ['Nome', 'Ruolo', 'Pin', 'Gestisce turni', 'Tipo', 'Ore contratto', 'Telefono', 'Giorni ferie anno', 'Ore permesso anno', 'Reparto'],
   Assenze:            ['ID', 'Dipendente', 'Tipo', 'Dal', 'Al', 'Dalle', 'Alle', 'Giorni', 'Ore', 'Stato', 'Nota', 'Motivo rifiuto', 'Richiesto il', 'Gestito da'],
   Tipi_Assenza:       ['ID', 'Nome', 'Colore', 'A ore', 'Scala ferie', 'Scala permessi', 'Approvazione'],
   Richieste_Turno:    ['ID', 'Dipendente', 'Data', 'Modello', 'Dalle', 'Alle', 'Riposo', 'Motivo', 'Stato', 'Risposta', 'Richiesto il', 'Gestito da'],
@@ -34,7 +34,7 @@ var SCHEMA = {
   Reazioni_Eventi:    ['ID', 'Evento', 'Persona', 'Emoji'],
   Da_Fare:            ['ID', 'Testo', 'Per', 'Entro', 'Urgente', 'Creato da', 'Creato il', 'Fatto', 'Fatto da', 'Fatto il'],
   Impostazioni:       ['Chiave', 'Valore'],
-  Turni:              ['ID', 'Data', 'Ora inizio', 'Ora fine', 'Dipendente', 'Modello', 'Note', 'Creato da'],
+  Turni:              ['ID', 'Data', 'Ora inizio', 'Ora fine', 'Dipendente', 'Modello', 'Note', 'Creato da', 'Reparto'],
   Turni_Modello:      ['ID', 'Nome', 'Ora inizio', 'Ora fine', 'Colore'],
   Note_Turni:         ['ID', 'Dipendente', 'Nota', 'Creato da'],
   Ferie:              ['ID', 'Data', 'Dipendente', 'Note', 'Creato da'],
@@ -42,8 +42,9 @@ var SCHEMA = {
   Checklist_Log:      ['ID', 'Data', 'Dipendente', 'Locale', 'Fase', 'Attività', 'Ora'],
   Bacheca:            ['ID', 'Data', 'Autore', 'Messaggio', 'Priorità', 'Destinatario'],
   Vendita_Prodotto:   ['Categoria', 'Nome prodotto', 'Descrizione', 'Abbinamento', 'Prezzo'],
-  Scorte:             ['ID', 'Data', 'Segnalato da', 'Fornitore', 'Prodotto', 'Note', 'Stato', 'Risolto da'],
-  Catalogo_Fornitori: ['Fornitore', 'Prodotto'],
+  Scorte:             ['ID', 'Data', 'Segnalato da', 'Fornitore', 'Prodotto', 'Note', 'Stato', 'Risolto da', 'Reparto'],
+  Catalogo_Fornitori: ['Fornitore', 'Prodotto', 'Reparto'],
+  Piatti:             ['ID', 'Nome', 'Categoria', 'Descrizione', 'Ingredienti', 'Porzione', 'Prezzo', 'Allergeni', 'Esaurito', 'Esaurito da', 'Esaurito il', 'Aggiornato da', 'Aggiornato il'],
   Manutenzione:       ['ID', 'Data', 'Segnalato da', 'Locale', 'Problema', 'Note', 'Stato', 'Risolto da'],
   Documenti:          ['Titolo', 'Categoria', 'Contenuto']
 };
@@ -186,6 +187,13 @@ function doPost(e) {
       }
     }
 
+    if (nome === 'Piatti') {
+      var cuoco = userFromToken_(body.token);
+      if (!cuoco || !(pieniPoteri_(cuoco) || cuoco.reparto === 'cucina' || cuoco.reparto === 'entrambi')) {
+        return json_({ error: 'Le schede dei piatti le può modificare solo la cucina.', auth: !cuoco });
+      }
+    }
+
     if (PROTETTE[nome]) {
       var me = userFromToken_(body.token);
       if (!me || !isManager_(me)) {
@@ -218,6 +226,14 @@ function doPost(e) {
       Object.keys(data).forEach(function (k) {
         sh.getRange(rowIndex, hs.indexOf(k) + 1).setNumberFormat('@').setValue(String(data[k]));
       });
+      if (nome === 'Piatti' && data.Esaurito != null) {
+        try {
+          var piatto = rowAsObj_(sh, rowIndex).Nome;
+          var sala = utentiReparto_(['sala', 'entrambi']);
+          if (String(data.Esaurito) === 'si') sendPush_('🚫 Esaurito: ' + piatto, 'La cucina ha finito questo piatto. Non proporlo ai clienti.', sala);
+          else sendPush_('✅ Di nuovo disponibile: ' + piatto, 'Si può tornare a proporlo.', sala);
+        } catch (err) { Logger.log(err.message); }
+      }
       return json_({ ok: true });
     }
     if (action === 'delete') {
@@ -321,11 +337,19 @@ function getUser_(nome) {
         nome: String(v[i][c('nome')]).trim(),
         ruolo: String(c('ruolo') >= 0 ? v[i][c('ruolo')] : '').trim().toLowerCase(),
         pin: String(c('pin') >= 0 ? v[i][c('pin')] : '').trim(),
-        gestisce: String(c('gestisce turni') >= 0 ? v[i][c('gestisce turni')] : '').trim()
+        gestisce: String(c('gestisce turni') >= 0 ? v[i][c('gestisce turni')] : '').trim(),
+        reparto: String(c('reparto') >= 0 ? v[i][c('reparto')] : '').trim().toLowerCase() || 'sala'
       };
     }
   }
   return null;
+}
+// Nomi delle persone di uno o più reparti (sala, cucina, entrambi); reparto vuoto = sala
+function utentiReparto_(reparti) {
+  return readRows_('Utenti').filter(function (u) {
+    var r = String(u.Reparto || '').trim().toLowerCase() || 'sala';
+    return reparti.indexOf(r) !== -1 && String(u.Tipo || '').toLowerCase().indexOf('extra') === -1 && String(u.Tipo || '').toLowerCase().indexOf('chiamata') === -1;
+  }).map(function (u) { return String(u.Nome).trim(); });
 }
 function isManager_(u) {
   return u.ruolo === 'titolare' || u.ruolo === 'responsabile' || !!u.gestisce;

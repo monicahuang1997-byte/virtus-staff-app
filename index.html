@@ -281,6 +281,16 @@
   .app-shell-side .home-extra{display:none;}
   /* ---------- Eventi come post ---------- */
   .ev-feed{max-width:680px;}
+  .pt-card{background:var(--card);border-radius:16px;padding:14px;margin-top:10px;}
+  .pt-esaurito{box-shadow:inset 4px 0 0 var(--danger);background:oklch(0.97 0.02 30);}
+  .pt-nome{font-weight:800;font-size:15px;}
+  .pt-prezzo{font-weight:800;font-size:15px;white-space:nowrap;}
+  .pt-desc{font-size:13px;color:var(--text-muted);margin-top:4px;line-height:1.45;}
+  .pt-ingr{font-size:12px;color:var(--text-muted2);margin-top:5px;line-height:1.45;}
+  .pt-all{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;}
+  .pt-all span{background:oklch(0.96 0.04 85);color:oklch(0.42 0.12 70);border-radius:100px;padding:3px 9px;font-size:11.5px;font-weight:700;}
+  .pt-noall{font-size:11.5px;color:var(--text-muted3);margin-top:8px;}
+  .pt-badge{display:inline-block;background:var(--danger);color:#fff;border-radius:6px;padding:1px 6px;font-size:10px;font-weight:800;letter-spacing:.03em;vertical-align:2px;}
   .news-urg{box-shadow:inset 4px 0 0 var(--danger);}
   .news-tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:var(--text-muted2);}
   .news-per{display:inline-block;background:rgba(20,15,40,0.06);color:var(--accent2);border-radius:100px;padding:1px 8px;font-size:10.5px;font-weight:700;}
@@ -488,7 +498,21 @@
   var STORAGE_KEY = 'virtus-staff-user-v1';
   var LOCALI = ['Bar interno', 'Bar piscina', 'Ristorante'];
   var FASI = ['apertura', 'chiusura'];
-  var FORNITORI = ['Partesa', 'New Catering', 'Vini'];
+  // Fornitori per reparto: la sala e la cucina hanno liste della spesa separate
+  var FORNITORI_REPARTO = { sala: ['Partesa', 'New Catering', 'Vini'], cucina: ['Metro', 'Pregis', 'Fruttarolo'] };
+  var FORNITORI = FORNITORI_REPARTO.sala;
+  function repartoOf(u){ var r = String(val(u,'reparto')||'').trim().toLowerCase(); return r === 'cucina' || r === 'entrambi' ? r : 'sala'; }
+  function repartoDi(nome){
+    var k = String(nome||'').trim().toLowerCase();
+    var u = (state.cache.Utenti || []).find(function(x){ return String(val(x,'nome')||'').trim().toLowerCase() === k; });
+    return u ? repartoOf(u) : 'sala';
+  }
+  function mioReparto(){ return state.user ? repartoDi(state.user.nome) : 'sala'; }
+  function vedeReparto(rep){ var m = mioReparto(); return isTitolare(state.user) || m === 'entrambi' || m === rep; }
+  function repLabel(r){ return r === 'cucina' ? 'Cucina' : r === 'entrambi' ? 'Sala e cucina' : 'Sala'; }
+  // Reparto attivo nelle scorte: chi è di un solo reparto vede il suo, la direzione sceglie
+  function scRep(){ var m = mioReparto(); if (m !== 'entrambi' && !isTitolare(state.user)) return m; return state.scRep || 'sala'; }
+  function fornitoriAttivi(){ return FORNITORI_REPARTO[scRep()] || FORNITORI_REPARTO.sala; }
   var GIORNI_LABELS = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
   var MESI_SHORT = ['gen','feb','mar','apr','mag','giu','lug','ago','set','ott','nov','dic'];
   var HOUR_START = 7, HOUR_END = 24;
@@ -1361,18 +1385,21 @@
     if (!rows) body = '<div class="center-loading">Carico…</div>';
     else {
       setSeen('Scorte', rowsLatestTs(rows, false));
+      var rep = scRep();
       var filtered = rows.filter(function(r){
+        if ((String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') !== rep) return false;
         var stato = String(val(r,'stato')||'').toLowerCase();
         var resolved = stato.indexOf('risolt') === 0;
         if (f === 'aperte') return !resolved;
         if (f === 'risolte') return resolved;
         return true;
       });
-      var groups = FORNITORI.concat(['Altro']);
+      var FORN = fornitoriAttivi();
+      var groups = FORN.concat(['Altro']);
       var sectionsHtml = groups.map(function(g){
         var itemsInGroup = filtered.filter(function(r){
           var fo = String(val(r,'fornitore')||'').trim();
-          if (g === 'Altro') return !FORNITORI.some(function(x){ return x.toLowerCase() === fo.toLowerCase(); });
+          if (g === 'Altro') return !FORN.some(function(x){ return x.toLowerCase() === fo.toLowerCase(); });
           return fo.toLowerCase() === g.toLowerCase();
         });
         if (!itemsInGroup.length) return '';
@@ -1395,7 +1422,10 @@
       body = sectionsHtml || '<div class="empty-state">Nessuna segnalazione.</div>';
     }
     var addBtn = '<button class="btn-round" onclick="App.openModal(\'scorta\')">+</button>';
-    return '<div>' + renderTopBarWithAction('Scorte', addBtn) + '<div class="chip-row">' + chips + '</div>' + body + '</div>';
+    var repChips = (isTitolare(state.user) || mioReparto() === 'entrambi') ? '<div class="chip-row">' + ['sala','cucina'].map(function(r){
+      return '<button class="chip ' + (scRep() === r ? 'chip-active' : '') + '" onclick="App.scSetRep(\'' + r + '\')">Lista ' + repLabel(r).toLowerCase() + '</button>';
+    }).join('') + '</div>' : '<div class="screen-sub" style="margin-top:6px;">Lista della spesa: ' + repLabel(scRep()).toLowerCase() + '</div>';
+    return '<div>' + renderTopBarWithAction('Scorte', addBtn) + repChips + '<div class="chip-row">' + chips + '</div>' + body + '</div>';
   }
 
   function resolveIssue(sheetName, id){
@@ -1601,10 +1631,17 @@
     return (state.cache.Turni || []).filter(function(r){
       return String(val(r,'data')).slice(0,10) === dateStr && String(val(r,'dipendente')||'').trim().toLowerCase() === key;
     }).map(function(r){
+      var rep = String(val(r,'reparto')||'').trim().toLowerCase();
+      if (rep !== 'sala' && rep !== 'cucina') { var pr = repartoDi(key); rep = pr === 'cucina' ? 'cucina' : 'sala'; }
       return { id: r[findKey(r,'ID')], oi: parseHourStr(val(r,'ora inizio')), of: parseHourStr(val(r,'ora fine')),
-        modello: String(val(r,'modello')||'').trim() };
+        modello: String(val(r,'modello')||'').trim(), reparto: rep };
     }).filter(function(s){ return s.oi != null && s.of != null; })
       .sort(function(a,b){ return a.oi - b.oi; });
+  }
+  // Turni visibili nel pianificatore secondo il filtro di reparto (PL_REP: null = tutti)
+  var PL_REP = null;
+  function plTurniVisti(nome, dateStr){
+    return plShiftsOf(nome, dateStr).filter(function(s){ return !PL_REP || s.reparto === PL_REP; });
   }
   // Assenza approvata (nuovo sistema "Ferie e permessi") o ferie del vecchio foglio Ferie
   function plAssenzaDi(nome, dateStr){
@@ -1631,7 +1668,7 @@
     var people = (state.cache.Utenti || []).filter(function(u){ return String(val(u,'nome')||'').trim(); }).map(function(u){
       return { nome: String(val(u,'nome')).trim(), tipo: tipoOf(u), ruolo: normRole(val(u,'ruolo')),
         ore: parseFloat(String(val(u,'ore contratto')||'').replace(',','.')) || 0,
-        tel: String(val(u,'telefono')||''), gf: String(val(u,'giorni ferie anno')||''), op: String(val(u,'ore permesso anno')||''), inFoglio: true };
+        tel: String(val(u,'telefono')||''), gf: String(val(u,'giorni ferie anno')||''), op: String(val(u,'ore permesso anno')||''), reparto: repartoOf(u), inFoglio: true };
     });
     // Chi ha turni in settimana ma non è nel foglio Utenti (es. extra scritti a mano)
     var known = people.map(function(p){ return p.nome.toLowerCase(); });
@@ -1639,7 +1676,7 @@
       var n = String(val(r,'dipendente')||'').trim();
       if (n && dates.indexOf(String(val(r,'data')).slice(0,10)) !== -1 && known.indexOf(n.toLowerCase()) === -1) {
         known.push(n.toLowerCase());
-        people.push({ nome: n, tipo: 'extra', ruolo: 'dipendente', ore: 0, tel: '', inFoglio: false });
+        people.push({ nome: n, tipo: 'extra', ruolo: 'dipendente', ore: 0, tel: '', reparto: String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala', inFoglio: false });
       }
     });
     return people.sort(function(a,b){ return (ORD[a.tipo] - ORD[b.tipo]) || a.nome.localeCompare(b.nome); });
@@ -1661,7 +1698,11 @@
     var weekNav = '<div class="week-nav nav-center"><button class="week-nav-btn" onclick="App.shiftWeek(-1)">‹</button>' +
       '<div class="week-nav-label">' + esc(fmtDayLabel(days[0])) + ' – ' + esc(fmtDayLabel(days[6])) + '</div>' +
       '<button class="week-nav-btn" onclick="App.shiftWeek(1)">›</button></div>';
-    var actions = ro ? '<div class="pl-actions"><button class="pl-btn pl-btn-primary" onclick="App.rtOpen()">📝 Chiedi un turno alla direzione</button></div>' : '<div class="pl-actions">' +
+    var repChips = (!ro || mioReparto() === 'entrambi') ? '<div class="chip-row" style="margin-top:10px;">' + [['tutti','Tutti'],['sala','Sala'],['cucina','Cucina']].map(function(x){
+        var att = (state.plRep || 'tutti') === x[0];
+        return '<button class="chip ' + (att ? 'chip-active' : '') + '" onclick="App.plSetRep(\'' + x[0] + '\')">' + x[1] + '</button>';
+      }).join('') + '</div>' : '';
+    var actions = ro ? repChips + '<div class="pl-actions"><button class="pl-btn pl-btn-primary" onclick="App.rtOpen()">📝 Chiedi un turno alla direzione</button></div>' : repChips + '<div class="pl-actions">' +
       '<button class="pl-btn" onclick="App.plOpenPersona(-1)">+ Persona</button>' +
       '<button class="pl-btn" onclick="App.plOpenModelli()">🎨 Turni modello</button>' +
       '<button class="pl-btn" onclick="App.rtOpenLista()">📝 Richieste turno' + (rtN ? '<span class="as-count">' + rtN + '</span>' : '') + '</button>' +
@@ -1671,7 +1712,10 @@
     var body;
     if (!c.Turni || !c.Utenti || !c.Ferie || !c.Turni_Modello || !c.Assenze || !c.Tipi_Assenza) body = '<div class="center-loading">Carico il pianificatore…</div>';
     else {
-      var people = plPeople(dates);
+      // Reparto: i dipendenti vedono solo il loro, la direzione sceglie Sala / Cucina / Tutti
+      var mr = mioReparto();
+      PL_REP = ro ? (mr === 'entrambi' ? null : mr) : (state.plRep && state.plRep !== 'tutti' ? state.plRep : null);
+      var people = plPeople(dates).filter(function(p){ return !PL_REP || p.reparto === PL_REP || p.reparto === 'entrambi'; });
       if (ro) {
         // La propria riga in cima
         var mi = people.findIndex(function(p){ return p.nome.toLowerCase() === me.toLowerCase(); });
@@ -1691,7 +1735,7 @@
       var rowsHtml = people.map(function(p, pi){
         var oreSett = 0;
         var cells = dates.map(function(ds, di){
-          var shifts = plShiftsOf(p.nome, ds);
+          var shifts = plTurniVisti(p.nome, ds);
           if (shifts.length) dayTot[di].persone++;
           var html = plAssenzaHtml(p.nome, ds, 'pl-ferie') + rtBadge(p.nome, ds);
           html += shifts.map(function(s){
@@ -1771,6 +1815,9 @@
     var cls = diff > 0 ? 'pl-over' : diff < 0 ? 'pl-under' : 'pl-ok';
     return '<span>' + fmtOre(ore) + ' / ' + fmtOre(p.ore) + ' h</span><span class="' + cls + '">' + (diff > 0 ? '+' : '') + fmtOre(diff) + '</span>';
   }
+  function plSetRep(r){ state.plRep = r; state.plSel = null; render(); }
+  function plTurnoRep(r){ if (state.plEdit) { state.plEdit.reparto = r; render(); } }
+  function scSetRep(r){ state.scRep = r; render(); }
   function plSelectPerson(pi){
     var p = state.plPeople && state.plPeople[pi];
     if (p) { state.plSel = p.nome; render(); }
@@ -1798,8 +1845,8 @@
       (PL_RO ? '' : '<button class="pl-btn" onclick="App.plOpenPersona(' + selIdx + ')">Dati</button>') + '</div>';
     var list = dates.map(function(ds){
       var d = parseDate(ds);
-      var shifts = plShiftsOf(p.nome, ds);
-      var inTurno = people.filter(function(x){ return plShiftsOf(x.nome, ds).length; }).length;
+      var shifts = plTurniVisti(p.nome, ds);
+      var inTurno = people.filter(function(x){ return plTurniVisti(x.nome, ds).length; }).length;
       var html = plAssenzaHtml(p.nome, ds, 'plm-ferie') + rtBadge(p.nome, ds);
       html += shifts.map(function(s){
         var col = plColor(s.modello, s.oi);
@@ -1833,7 +1880,8 @@
     var p = state.plPeople && state.plPeople[pi];
     if (!p) return;
     var s = id ? plShiftsOf(p.nome, ds).find(function(x){ return String(x.id) === String(id); }) : null;
-    state.plEdit = { id: id || '', nome: p.nome, data: ds, oi: s ? s.oi : 9, of: s ? s.of : 15, modello: s ? s.modello : '', dup: [] };
+    var repDef = s ? s.reparto : (PL_REP || (p.reparto === 'cucina' ? 'cucina' : 'sala'));
+    state.plEdit = { id: id || '', nome: p.nome, data: ds, oi: s ? s.oi : 9, of: s ? s.of : 15, modello: s ? s.modello : '', dup: [], reparto: repDef, persRep: p.reparto };
     state.activeModal = 'pl_turno';
     render();
   }
@@ -1870,7 +1918,7 @@
     if (overlap && !confirm(e.nome + ' ha già un turno che si sovrappone in questo giorno. Salvare comunque?')) return;
     var ass = !e.id ? plAssenzaDi(e.nome, e.data) : null;
     if (ass && !confirm(e.nome + ' quel giorno è assente (' + ass.tipo + '). Salvare comunque?')) return;
-    var data = { 'Ora inizio': hourLabel(e.oi), 'Ora fine': hourLabel(e.of), Modello: e.modello || '' };
+    var data = { 'Ora inizio': hourLabel(e.oi), 'Ora fine': hourLabel(e.of), Modello: e.modello || '', Reparto: e.reparto || 'sala' };
     var req;
     if (e.id) req = { sheet: 'Turni', action: 'update', id: e.id, data: data };
     else {
@@ -1920,7 +1968,7 @@
     if (!src || !dst) return;
     var s = plShiftsOf(src.nome, d.ds).find(function(x){ return String(x.id) === String(d.id); });
     if (!s) return;
-    state.plDrop = { id: s.id, oi: s.oi, of: s.of, modello: s.modello, daNome: src.nome, daData: d.ds, aNome: dst.nome, aData: ds };
+    state.plDrop = { id: s.id, oi: s.oi, of: s.of, modello: s.modello, reparto: s.reparto, daNome: src.nome, daData: d.ds, aNome: dst.nome, aData: ds };
     state.activeModal = 'pl_drop';
     render();
   }
@@ -1932,7 +1980,7 @@
     var req = tipo === 'move'
       ? { sheet: 'Turni', action: 'update', id: x.id, data: { Data: x.aData, Dipendente: x.aNome } }
       : { sheet: 'Turni', data: { Data: x.aData, 'Ora inizio': hourLabel(x.oi), 'Ora fine': hourLabel(x.of), Dipendente: x.aNome,
-          Modello: x.modello || '', Note: '', 'Creato da': state.user.nome } };
+          Modello: x.modello || '', Note: '', 'Creato da': state.user.nome, Reparto: x.reparto || 'sala' } };
     state.busy = true;
     render();
     apiPost(req).then(plAfterSave('Turni'));
@@ -1966,7 +2014,7 @@
       chain = chain.then(function(prev){
         if (prev && prev.error) return prev;
         return apiPost({ sheet: 'Turni', data: { Data: ds, 'Ora inizio': hourLabel(s.oi), 'Ora fine': hourLabel(s.of), Dipendente: e.nome,
-          Modello: s.modello || '', Note: '', 'Creato da': state.user.nome } });
+          Modello: s.modello || '', Note: '', 'Creato da': state.user.nome, Reparto: s.reparto || 'sala' } });
       });
     });
     chain.then(function(res){
@@ -1999,8 +2047,8 @@
   function plOpenPersona(pi){
     var p = pi >= 0 && state.plPeople ? state.plPeople[pi] : null;
     state.plPersona = p
-      ? { orig: p.inFoglio ? p.nome : '', nome: p.nome, tipo: p.tipo, ruolo: p.ruolo, ore: p.ore ? String(p.ore) : '', tel: p.tel, gf: p.gf || '', op: p.op || '' }
-      : { orig: '', nome: '', tipo: 'extra', ruolo: 'dipendente', ore: '', tel: '', gf: '', op: '' };
+      ? { orig: p.inFoglio ? p.nome : '', nome: p.nome, tipo: p.tipo, ruolo: p.ruolo, ore: p.ore ? String(p.ore) : '', tel: p.tel, gf: p.gf || '', op: p.op || '', reparto: p.reparto || 'sala' }
+      : { orig: '', nome: '', tipo: 'extra', ruolo: 'dipendente', ore: '', tel: '', gf: '', op: '', reparto: PL_REP || 'sala' };
     state.activeModal = 'pl_persona';
     render();
   }
@@ -2013,7 +2061,7 @@
     if (!nome) { alert('Scrivi il nome'); return; }
     var data = { Tipo: p.tipo, Ruolo: p.tipo === 'fisso' ? p.ruolo : 'dipendente',
       'Ore contratto': String(p.ore || '').trim(), Telefono: String(p.tel || '').trim(),
-      'Giorni ferie anno': String(p.gf || '').trim(), 'Ore permesso anno': String(p.op || '').trim() };
+      'Giorni ferie anno': String(p.gf || '').trim(), 'Ore permesso anno': String(p.op || '').trim(), Reparto: p.reparto || 'sala' };
     var req;
     if (p.orig) req = { sheet: 'Utenti', action: 'update', matchField: 'Nome', matchValue: p.orig, data: data };
     else {
@@ -2138,6 +2186,7 @@
       }).join('') + '</div>' : '<div class="empty-hint" style="padding:10px 0;">Nessun turno modello: creali con "🎨 Turni modello".</div>';
       return open + header(e.id ? 'Modifica turno' : 'Nuovo turno') +
         '<div class="pl-sub">' + esc(e.nome) + ' · ' + GIORNI_LABELS[(d.getDay()+6)%7] + ' ' + d.getDate() + ' ' + MESI_SHORT[d.getMonth()] + '</div>' +
+        (e.persRep === 'entrambi' ? '<div class="field-label">Reparto di questo turno</div><div class="chips-wrap">' + ['sala','cucina'].map(function(r){ return '<button class="chip-select ' + (e.reparto === r ? 'chip-select-active' : '') + '" onclick="App.plTurnoRep(\'' + r + '\')">' + repLabel(r) + '</button>'; }).join('') + '</div>' : '') +
         '<div class="field-label">' + (e.id ? 'Turno modello' : 'Tocca un turno modello per inserirlo subito') + '</div>' + mHtml +
         '<div class="field-label">Oppure orario personalizzato · dalle</div>' + plHourChips(e.oi, HOUR_START, HOUR_END - 1, 'plSetOra', 'oi') +
         '<div class="field-label">fino alle</div>' + plHourChips(e.of, HOUR_START + 1, HOUR_END, 'plSetOra', 'of') +
@@ -2170,6 +2219,7 @@
       return open + header(isNew ? 'Nuova persona' : esc(p.nome)) +
         (isNew ? '<div class="field"><div class="field-label">Nome</div><input value="' + esc(p.nome) + '" oninput="App.plPersonaField(\'nome\', this.value)" placeholder="Es. Giulia R."/></div>' : '') +
         '<div class="field-label">Tipo</div><div class="chips-wrap">' + tipoChips + '</div>' +
+        '<div class="field-label">Reparto</div><div class="chips-wrap">' + ['sala','cucina','entrambi'].map(function(r){ return '<button class="chip-select ' + (p.reparto === r ? 'chip-select-active' : '') + '" onclick="App.plPersonaChip(\'reparto\',\'' + r + '\')">' + repLabel(r) + '</button>'; }).join('') + '</div>' +
         '<div class="pl-sub" style="margin-top:-8px;">' + (p.tipo === 'fisso' ? 'Entra nell\'app e vede i suoi turni.' : 'Compare solo nel pianificatore, non entra nell\'app.') + '</div>' +
         ruoloHtml +
         '<div class="field"><div class="field-label">Ore settimanali da contratto (facoltativo)</div><input inputmode="decimal" value="' + esc(p.ore) + '" oninput="App.plPersonaField(\'ore\', this.value)" placeholder="Es. 40"/></div>' +
@@ -2992,7 +3042,7 @@
     daTogliere.forEach(function(s){ step(function(){ return apiPost({ sheet: 'Turni', action: 'delete', id: s.id }); }); });
     if (!gia) step(function(){
       return apiPost({ sheet: 'Turni', data: { Data: r.data, 'Ora inizio': hourLabel(oi), 'Ora fine': hourLabel(of), Dipendente: r.nome,
-        Modello: r.modello || '', Note: r.motivo ? 'Richiesto: ' + r.motivo : 'Richiesto dal dipendente', 'Creato da': state.user.nome } });
+        Modello: r.modello || '', Note: r.motivo ? 'Richiesto: ' + r.motivo : 'Richiesto dal dipendente', 'Creato da': state.user.nome, Reparto: repartoDi(r.nome) === 'cucina' ? 'cucina' : 'sala' } });
     });
     step(function(){ return apiPost(upd); });
     chain.then(rtFine);
@@ -3065,12 +3115,14 @@
 
   function renderDashboard(){
     var man = isManager(state.user) || canManageTurni(state.user), tit = isTitolare(state.user);
-    ['Turni','Utenti','Assenze','Tipi_Assenza','Impostazioni','Festivi','Bacheca','Da_Fare','Eventi','Turni_Modello']
+    ['Turni','Utenti','Assenze','Tipi_Assenza','Impostazioni','Festivi','Bacheca','Da_Fare','Eventi','Turni_Modello','Piatti']
       .forEach(function(s){ ensureLoaded(s); });
     if (man) ['Scorte','Manutenzione','Richieste_Turno'].forEach(function(s){ ensureLoaded(s); });
     var col1 = dashCard(icona('calendario') + 'I miei prossimi turni', dashLink('Vedi tutti →', 'App.goto(\'' + (canManageTurni(state.user) ? 'planner' : 'turni') + '\')'), dashMieiTurni()) +
       dashCard(icona('persone') + 'Oggi alla Virtus', '', dashOggi());
-    var col2 = dashCard(icona('checklist') + 'Da fare', '', dashDaFare()) +
+    var esa = state.cache.Piatti ? ptEsauriti() : [];
+    var col2 = (esa.length ? '<div class="dash-card" style="box-shadow:inset 4px 0 0 var(--danger);"><div class="dash-head"><div class="dash-title" style="color:var(--danger);">🚫 Piatti esauriti (' + esa.length + ')</div>' + dashLink('Vedi →', 'App.goto(\'piatti\')') + '</div>' + dashEsauriti() + '</div>' : '') +
+      dashCard(icona('checklist') + 'Da fare', '', dashDaFare()) +
       dashCard(icona('megafono') + 'Bacheca', dashLink('Vedi tutto →', 'App.newsVai(\'avvisi\')'), dashBacheca());
     var col3 = dashCard(icona('ombrellone') + 'Le mie ferie', dashLink('Apri →', 'App.goto(\'assenze\')'), dashFerie()) +
       dashCard(icona('stella') + 'Prossimi eventi', '<span>' + (tit ? dashLink('+ Aggiungi', 'App.evOpen(\'\')') : '') + dashLink('Tutti →', 'App.newsVai(\'eventi\')') + '</span>', dashEventi());
@@ -3110,8 +3162,10 @@
     if (!c.Turni) return DASH_LOAD;
     var ds = todayStr(), now = new Date(), h = now.getHours() + now.getMinutes() / 60;
     var list = c.Turni.filter(function(r){ return String(val(r,'data')).slice(0,10) === ds; }).map(function(r){
-      return { nome: String(val(r,'dipendente')||'').trim(), oi: parseHourStr(val(r,'ora inizio')), of: parseHourStr(val(r,'ora fine')), modello: String(val(r,'modello')||'') };
-    }).filter(function(x){ return x.nome && x.oi != null && x.of != null; }).sort(function(a,b){ return a.oi - b.oi; });
+      var nm = String(val(r,'dipendente')||'').trim(), rp = String(val(r,'reparto')||'').toLowerCase();
+      if (rp !== 'sala' && rp !== 'cucina') rp = repartoDi(nm) === 'cucina' ? 'cucina' : 'sala';
+      return { nome: nm, oi: parseHourStr(val(r,'ora inizio')), of: parseHourStr(val(r,'ora fine')), modello: String(val(r,'modello')||''), reparto: rp };
+    }).filter(function(x){ return x.nome && x.oi != null && x.of != null && (isManager(state.user) || vedeReparto(x.reparto)); }).sort(function(a,b){ return a.oi - b.oi; });
     // Una riga per persona, con tutti i suoi orari di oggi (es. pranzo e cena)
     var perNome = {}, ordine = [];
     list.forEach(function(x){
@@ -3603,6 +3657,7 @@
     stella: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>',
     pin: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
     matita: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+    piatto: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
     notizie: '<rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M7.5 9h9M7.5 12.5h9M7.5 16h5"/>',
     griglia: '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 3.5v17"/>',
     attrezzi: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/>'
@@ -3621,7 +3676,7 @@
   function altroVoci(){
     var man = isManager(state.user), gest = canManageTurni(state.user);
     var v = [];
-    v.push({ k:'assenze', i:'ombrellone', l:'Ferie e permessi' }, { k:'vendita', i:'calice', l:'Vendita e prodotto' }, { k:'scorte', i:'scatola', l:'Scorte' },
+    v.push({ k:'piatti', i:'piatto', l:'Piatti e allergeni' }, { k:'assenze', i:'ombrellone', l:'Ferie e permessi' }, { k:'vendita', i:'calice', l:'Vendita e prodotto' }, { k:'scorte', i:'scatola', l:'Scorte' },
       { k:'manutenzione', i:'chiave_inglese', l:'Manutenzione' }, { k:'documenti', i:'documento', l:'Documenti' });
     if (man) v.push({ k:'report', i:'orologio', l:'Report ore' });
     return v;
@@ -3699,6 +3754,162 @@
       '<button class="btn-submit" style="background:rgba(20,15,40,0.06);color:var(--text);margin-top:14px;" onclick="App.chiudiPopupRichieste()">Le vedo dopo</button></div></div>';
   }
 
+  // ---------- Piatti: schede, allergeni ed esauriti (cucina modifica, sala consulta) ----------
+  var ALLERGENI = ['Glutine','Crostacei','Uova','Pesce','Arachidi','Soia','Latte','Frutta a guscio','Sedano','Senape','Sesamo','Solfiti','Lupini','Molluschi'];
+  var ALL_ICO = { 'Glutine':'🌾','Crostacei':'🦐','Uova':'🥚','Pesce':'🐟','Arachidi':'🥜','Soia':'🫘','Latte':'🥛','Frutta a guscio':'🌰','Sedano':'🥬','Senape':'🟡','Sesamo':'⚪','Solfiti':'🍷','Lupini':'🫛','Molluschi':'🦪' };
+  function puoCucina(){ var m = mioReparto(); return isTitolare(state.user) || m === 'cucina' || m === 'entrambi'; }
+  var ptMemo = { src: null, rows: [] };
+  function ptRows(){
+    var src = state.cache.Piatti;
+    if (ptMemo.src === src) return ptMemo.rows;
+    ptMemo.src = src;
+    ptMemo.rows = (src || []).map(function(r){
+      return { id: r[findKey(r,'ID')], nome: String(val(r,'nome')||'').trim(), categoria: String(val(r,'categoria')||'').trim() || 'Altro',
+        descrizione: String(val(r,'descrizione')||''), ingredienti: String(val(r,'ingredienti')||''), porzione: String(val(r,'porzione')||''),
+        prezzo: String(val(r,'prezzo')||''), allergeni: String(val(r,'allergeni')||'').split(',').map(function(x){ return x.trim(); }).filter(Boolean),
+        esaurito: siNo(val(r,'esaurito')), esauritoDa: String(val(r,'esaurito da')||''), esauritoIl: String(val(r,'esaurito il')||'') };
+    }).filter(function(x){ return x.nome; });
+    return ptMemo.rows;
+  }
+  function ptEsauriti(){ return ptRows().filter(function(x){ return x.esaurito; }); }
+  function ptCardHtml(x){
+    var q = (x.nome + ' ' + x.categoria + ' ' + x.descrizione + ' ' + x.ingredienti).toLowerCase();
+    var all = x.allergeni.length ? '<div class="pt-all">' + x.allergeni.map(function(a){ return '<span>' + (ALL_ICO[a] || '⚠️') + ' ' + esc(a) + '</span>'; }).join('') + '</div>'
+      : '<div class="pt-noall">Nessun allergene indicato</div>';
+    return '<div class="pt-card' + (x.esaurito ? ' pt-esaurito' : '') + '" data-q="' + esc(q) + '">' +
+      '<div class="row-between"><div class="pt-nome">' + esc(x.nome) + (x.esaurito ? ' <span class="pt-badge">ESAURITO</span>' : '') + '</div>' +
+      (x.prezzo ? '<div class="pt-prezzo">' + esc(x.prezzo) + (/€/.test(x.prezzo) ? '' : ' €') + '</div>' : '') + '</div>' +
+      (x.descrizione ? '<div class="pt-desc">' + esc(x.descrizione) + '</div>' : '') +
+      (x.ingredienti ? '<div class="pt-ingr"><b>Ingredienti:</b> ' + esc(x.ingredienti) + '</div>' : '') +
+      (x.porzione ? '<div class="pt-ingr"><b>Porzione:</b> ' + esc(x.porzione) + '</div>' : '') + all +
+      (x.esaurito && x.esauritoDa ? '<div class="pt-ingr" style="color:var(--danger);">Segnato esaurito da ' + esc(x.esauritoDa) + (x.esauritoIl ? ' alle ' + esc(x.esauritoIl.slice(11, 16)) : '') + '</div>' : '') +
+      (puoCucina() ? '<div class="as-btn-row">' + (x.esaurito
+          ? '<button class="as-ok" onclick="App.ptEsaurito(\'' + esc(x.id) + '\')">✅ Di nuovo disponibile</button>'
+          : '<button class="as-no" onclick="App.ptEsaurito(\'' + esc(x.id) + '\')">🚫 Segna esaurito</button>') +
+        '<button class="pl-btn" onclick="App.ptOpen(\'' + esc(x.id) + '\')">Modifica</button></div>' : '') + '</div>';
+  }
+  function renderPiatti(){
+    ensureLoaded('Piatti');
+    ensureLoaded('Utenti');
+    var add = puoCucina() ? '<button class="btn-round" onclick="App.ptOpen(\'\')">+</button>' : '';
+    var top = renderTopBarWithAction('Piatti e allergeni', add);
+    if (!state.cache.Piatti) return '<div>' + top + '<div class="center-loading">Carico i piatti…</div></div>';
+    var senza = state.ptSenza || [];
+    var cerca = '<div class="field" style="margin-top:12px;"><input value="' + esc(state.ptQ || '') + '" oninput="App.ptCerca(this.value)" placeholder="🔎 Cerca un piatto o un ingrediente"/></div>';
+    var filtri = '<div class="field-label">Mostra solo i piatti <b>senza</b>:</div><div class="chips-wrap">' + ALLERGENI.map(function(a, i){
+      return '<button class="chip-select ' + (senza.indexOf(a) !== -1 ? 'chip-select-active' : '') + '" onclick="App.ptSenza(' + i + ')">' + (ALL_ICO[a] || '') + ' ' + esc(a) + '</button>';
+    }).join('') + '</div>';
+    var lista = ptRows().filter(function(x){ return !senza.some(function(a){ return x.allergeni.indexOf(a) !== -1; }); });
+    var esauriti = lista.filter(function(x){ return x.esaurito; });
+    var cat = [], perCat = {};
+    lista.forEach(function(x){ if (!perCat[x.categoria]) { perCat[x.categoria] = []; cat.push(x.categoria); } perCat[x.categoria].push(x); });
+    var body = (esauriti.length ? '<div class="section-label" style="color:var(--danger);">🚫 Esauriti ora (' + esauriti.length + ')</div>' + esauriti.map(ptCardHtml).join('') : '') +
+      cat.map(function(c){ return '<div class="section-label">' + esc(c) + '</div>' + perCat[c].filter(function(x){ return !x.esaurito; }).map(ptCardHtml).join(''); }).join('');
+    if (!ptRows().length) body = '<div class="empty-state">Nessun piatto ancora.' + (puoCucina() ? '<br>Tocca + per aggiungere la prima scheda.' : '') + '</div>';
+    else if (!lista.length) body = '<div class="empty-state">Nessun piatto senza questi allergeni.</div>';
+    setTimeout(function(){ if (state.ptQ) ptCerca(state.ptQ); }, 0);
+    return '<div class="ev-feed">' + top + cerca + filtri + '<div id="pt-lista">' + body + '</div></div>';
+  }
+  // Ricerca senza ridisegnare (così la tastiera non si chiude)
+  function ptCerca(v){
+    state.ptQ = v;
+    var q = String(v || '').trim().toLowerCase();
+    Array.prototype.forEach.call(document.querySelectorAll('.pt-card'), function(el){
+      el.style.display = !q || (el.getAttribute('data-q') || '').indexOf(q) !== -1 ? '' : 'none';
+    });
+  }
+  function ptSenza(i){
+    var a = ALLERGENI[i], l = state.ptSenza || (state.ptSenza = []);
+    var k = l.indexOf(a); if (k === -1) l.push(a); else l.splice(k, 1);
+    render();
+  }
+  function ptEsaurito(id){
+    var x = ptRows().find(function(r){ return String(r.id) === String(id); });
+    if (!x) return;
+    var ora = !x.esaurito;
+    if (ora && !confirm('Segnare "' + x.nome + '" come ESAURITO?\nLa sala riceverà una notifica.')) return;
+    var data = ora ? { Esaurito: 'si', 'Esaurito da': state.user.nome, 'Esaurito il': todayStr() + ' ' + nowTime() } : { Esaurito: '', 'Esaurito da': '', 'Esaurito il': '' };
+    var row = (state.cache.Piatti || []).find(function(r){ return String(r[findKey(r,'ID')]) === String(id); });
+    if (row) Object.keys(data).forEach(function(k){ row[findKey(row, k.toLowerCase())] = data[k]; });
+    state.cache.Piatti = (state.cache.Piatti || []).slice();
+    render();
+    apiPost({ sheet: 'Piatti', action: 'update', id: id, data: data }).then(function(res){
+      if (!res || res.error) { if (!(res && res.auth)) alert((res && res.error) || 'Errore'); reload('Piatti'); }
+    });
+  }
+  function ptOpen(id){
+    var x = id ? ptRows().find(function(r){ return String(r.id) === String(id); }) : null;
+    state.ptForm = x ? { id: x.id, nome: x.nome, categoria: x.categoria === 'Altro' ? '' : x.categoria, descrizione: x.descrizione, ingredienti: x.ingredienti, porzione: x.porzione, prezzo: x.prezzo, allergeni: x.allergeni.slice() }
+      : { id: '', nome: '', categoria: '', descrizione: '', ingredienti: '', porzione: '', prezzo: '', allergeni: [] };
+    state.activeModal = 'pt_form';
+    render();
+  }
+  function ptField(k, v){ if (state.ptForm) state.ptForm[k] = v; }
+  function ptCat(i){ var c = ptCategorie()[i]; if (state.ptForm && c) { state.ptForm.categoria = c; render(); } }
+  function ptAll(i){
+    var f = state.ptForm, a = ALLERGENI[i];
+    if (!f) return;
+    var k = f.allergeni.indexOf(a); if (k === -1) f.allergeni.push(a); else f.allergeni.splice(k, 1);
+    render();
+  }
+  function ptCategorie(){
+    var base = ['Antipasti','Primi','Secondi','Contorni','Dolci','Panini e toast','Insalate'];
+    ptRows().forEach(function(x){ if (base.indexOf(x.categoria) === -1 && x.categoria !== 'Altro') base.push(x.categoria); });
+    return base;
+  }
+  function ptSalva(){
+    var f = state.ptForm;
+    if (!f || state.busy) return;
+    if (!String(f.nome || '').trim()) { alert('Scrivi il nome del piatto'); return; }
+    var data = { Nome: f.nome.trim(), Categoria: String(f.categoria || '').trim(), Descrizione: String(f.descrizione || '').trim(), Ingredienti: String(f.ingredienti || '').trim(),
+      Porzione: String(f.porzione || '').trim(), Prezzo: String(f.prezzo || '').trim(), Allergeni: f.allergeni.join(', '),
+      'Aggiornato da': state.user.nome, 'Aggiornato il': todayStr() + ' ' + nowTime() };
+    state.busy = true;
+    render();
+    apiPost(f.id ? { sheet: 'Piatti', action: 'update', id: f.id, data: data } : { sheet: 'Piatti', data: data }).then(function(res){
+      state.busy = false;
+      if (!res || res.error) { if (!(res && res.auth)) alert((res && res.error) || 'Errore'); render(); return; }
+      state.activeModal = null;
+      reload('Piatti');
+      render();
+    });
+  }
+  function ptElimina(){
+    var f = state.ptForm;
+    if (!f || !f.id || state.busy || !confirm('Eliminare la scheda "' + f.nome + '"?')) return;
+    state.busy = true;
+    render();
+    apiPost({ sheet: 'Piatti', action: 'delete', id: f.id }).then(function(res){
+      state.busy = false;
+      if (!res || res.error) { if (!(res && res.auth)) alert((res && res.error) || 'Errore'); render(); return; }
+      state.activeModal = null;
+      reload('Piatti');
+      render();
+    });
+  }
+  function renderPtModal(){
+    if (state.busy) return '<div class="overlay"><div class="sheet"><div class="center-loading">Salvataggio in corso…</div></div></div>';
+    var f = state.ptForm;
+    var cats = ptCategorie().map(function(c, i){ return '<button class="chip-select ' + (f.categoria === c ? 'chip-select-active' : '') + '" onclick="App.ptCat(' + i + ')">' + esc(c) + '</button>'; }).join('');
+    var alls = ALLERGENI.map(function(a, i){ return '<button class="chip-select ' + (f.allergeni.indexOf(a) !== -1 ? 'chip-select-active' : '') + '" onclick="App.ptAll(' + i + ')">' + (ALL_ICO[a] || '') + ' ' + esc(a) + '</button>'; }).join('');
+    return '<div class="overlay" onclick="App.closeModal()"><div class="sheet" onclick="event.stopPropagation()">' +
+      '<div class="sheet-header"><div class="sheet-title">' + (f.id ? 'Modifica piatto' : 'Nuovo piatto') + '</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' +
+      '<div class="field"><div class="field-label">Nome del piatto</div><input value="' + esc(f.nome) + '" oninput="App.ptField(\'nome\', this.value)" placeholder="Es. Risotto ai funghi porcini"/></div>' +
+      '<div class="field-label">Categoria</div><div class="chips-wrap">' + cats + '</div>' +
+      '<div class="field"><input value="' + esc(f.categoria) + '" oninput="App.ptField(\'categoria\', this.value)" placeholder="Oppure scrivi una categoria"/></div>' +
+      '<div class="field"><div class="field-label">Descrizione per i clienti</div><textarea oninput="App.ptField(\'descrizione\', this.value)" placeholder="Es. Riso Carnaroli mantecato con porcini e parmigiano">' + esc(f.descrizione) + '</textarea></div>' +
+      '<div class="field"><div class="field-label">Ingredienti</div><textarea oninput="App.ptField(\'ingredienti\', this.value)" placeholder="Es. riso, funghi porcini, burro, parmigiano, brodo vegetale">' + esc(f.ingredienti) + '</textarea></div>' +
+      '<div class="field"><div class="field-label">Porzione (facoltativa)</div><input value="' + esc(f.porzione) + '" oninput="App.ptField(\'porzione\', this.value)" placeholder="Es. 90 g di riso"/></div>' +
+      '<div class="field"><div class="field-label">Prezzo (facoltativo)</div><input inputmode="decimal" value="' + esc(f.prezzo) + '" oninput="App.ptField(\'prezzo\', this.value)" placeholder="Es. 14"/></div>' +
+      '<div class="field-label">Allergeni presenti (tocca quelli contenuti nel piatto)</div><div class="chips-wrap">' + alls + '</div>' +
+      '<button class="btn-submit" onclick="App.ptSalva()">Salva scheda</button>' +
+      (f.id ? '<button class="btn-danger-soft" onclick="App.ptElimina()">Elimina scheda</button>' : '') + '</div></div>';
+  }
+  function dashEsauriti(){
+    var e = ptEsauriti();
+    return e.map(function(x){ return '<div class="dash-person"><span class="pt-badge">ESAURITO</span> <b>' + esc(x.nome) + '</b><small>' + esc(x.esauritoIl.slice(11, 16)) + '</small></div>'; }).join('');
+  }
+
   // ---------- Barra laterale (titolare/responsabili su computer e tablet) ----------
   function usaBarraLaterale(){
     return state.screen !== 'login' && !!state.user && (isManager(state.user) || canManageTurni(state.user)) && window.innerWidth >= 768;
@@ -3720,6 +3931,7 @@
       var b = state.cache.Bacheca;
       return !!b && rowsLatestTs(bachecaVisibleRows(b), true) > getSeen('Bacheca');
     }
+    if (key === 'piatti') { ensureLoaded('Piatti'); return !!state.cache.Piatti && ptEsauriti().length > 0; }
     if (key === 'todo') {
       ensureLoaded('Da_Fare');
       if (!state.cache.Da_Fare) return false;
@@ -3734,7 +3946,7 @@
     return false;
   }
   var ICONA_SEZIONE = { home:'home', planner:'griglia', turni:'calendario', assenze:'ombrellone', report:'orologio', todo:'checklist', checklist:'checklist',
-    bacheca:'megafono', news:'notizie', eventi:'stella', vendita:'calice', scorte:'scatola', manutenzione:'chiave_inglese', documenti:'documento', cruscotto:'grafico' };
+    bacheca:'megafono', news:'notizie', piatti:'piatto', eventi:'stella', vendita:'calice', scorte:'scatola', manutenzione:'chiave_inglese', documenti:'documento', cruscotto:'grafico' };
   function renderSidebar(){
     var items = [{ k:'home', l:'Home' }];
     if (canManageTurni(state.user)) items.push({ k:'planner', l:'Pianificatore turni' });
@@ -3742,6 +3954,7 @@
       if (m.key === 'turni' && canManageTurni(state.user)) return; // per chi gestisce c'è il Pianificatore
       items.push({ k: m.key, l: m.label });
       if (m.key === 'assenze' && isManager(state.user)) items.push({ k:'report', l:'Report ore' });
+      if (m.key === 'news') items.push({ k:'piatti', l:'Piatti e allergeni' });
     });
     items.forEach(function(it){ it.i = icona(ICONA_SEZIONE[it.k] || 'documento'); });
     var role = state.user.ruolo === 'titolare' ? 'Titolare' : state.user.ruolo === 'responsabile' ? 'Responsabile' : 'Dipendente';
@@ -3937,6 +4150,7 @@
       case 'assenze': return renderAssenze();
       case 'report': return isManager(state.user) ? renderReport() : renderHome();
       case 'eventi': return renderEventi();
+      case 'piatti': return renderPiatti();
       case 'todo': return renderTodo();
       default: return renderHome();
     }
@@ -4070,7 +4284,7 @@
     var chain = Promise.resolve();
     daInviare.forEach(function(p){
       chain = chain.then(function(){
-        return apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: p, Note: '', Stato: 'da ordinare' } });
+        return apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: p, Note: '', Stato: 'da ordinare', Reparto: scRep() } });
       });
     });
     chain.then(function(){
@@ -4092,7 +4306,7 @@
   var MODAL_TITLES = { bacheca: 'Nuovo avviso', scorta: 'Segnala scorta', guasto: 'Segnala guasto', nota_turno: 'La tua nota sui turni', set_pin: 'Imposta il tuo PIN' };
 
   function openModal(type){
-    state.form = { locale: LOCALI[0], fornitore: FORNITORI[0], note: '', messaggio: '', priorita: 'normale', prodotto: '', problema: '', nota: '', pin: '', pinConfirm: '', destinatario: '', selezionati: [] };
+    state.form = { locale: LOCALI[0], fornitore: fornitoriAttivi()[0], note: '', messaggio: '', priorita: 'normale', prodotto: '', problema: '', nota: '', pin: '', pinConfirm: '', destinatario: '', selezionati: [] };
     state.activeModal = type;
     render();
   }
@@ -4152,7 +4366,7 @@
       var prodotto = cleanSpoken(rest);
       if (!prodotto) { state.voiceFeedback = 'Dimmi anche il prodotto da segnalare, es. "scorte Partesa acqua naturale in plastica".'; render(); return; }
       state.busy = true;
-      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: fornitore, Prodotto: prodotto, Note: '', Stato: 'da ordinare' } })
+      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: fornitore, Prodotto: prodotto, Note: '', Stato: 'da ordinare', Reparto: scRep() } })
         .then(function(){ state.busy = false; reload('Scorte'); });
       feedback = 'Aggiunto a Scorte' + (fornitore ? ' (' + fornitore + ')' : '') + ': "' + prodotto + '".';
     } else if (text.indexOf('guast') !== -1 || text.indexOf('rott') !== -1 || text.indexOf('manutenzione') !== -1) {
@@ -4221,6 +4435,7 @@
     if (type && type.indexOf('rt_') === 0) return renderRtModal(type);
     if (type && type.indexOf('ev_') === 0) return renderEvModal(type);
     if (type === 'menu_altro') return renderAltroModal();
+    if (type === 'pt_form') return renderPtModal();
     if (type === 'popup_richieste') return renderPopupRichieste();
     if (type === 'td_form') return renderTdModal();
 
@@ -4326,7 +4541,7 @@
         }).join('') + '</div>' +
         (selezionati.length ? '<button class="btn-submit" style="margin-top:10px;" onclick="App.submitScorteMultipli()">Invia ' + selezionati.length + ' prodott' + (selezionati.length===1?'o':'i') + '</button>' : '')
         : '';
-      body = '<div class="field-label">Fornitore</div><div class="chips-wrap">' + FORNITORI.map(function(fo){
+      body = '<div class="field-label">Fornitore</div><div class="chips-wrap">' + fornitoriAttivi().map(function(fo){
           return '<button class="chip-select ' + (f.fornitore===fo?'chip-select-active':'') + '" onclick="App.selectFormChip(\'fornitore\',\'' + fo + '\')">' + esc(fo) + '</button>';
         }).join('') + '</div>' +
         catalogoHtml +
@@ -4366,7 +4581,7 @@
     } else if (type === 'scorta') {
       if (!f.prodotto || !f.prodotto.trim()) { alert('Indica il prodotto'); return; }
       state.busy = true;
-      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: f.prodotto.trim(), Note: f.note || '', Stato: 'da ordinare' } })
+      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: f.prodotto.trim(), Note: f.note || '', Stato: 'da ordinare', Reparto: scRep() } })
         .then(function(){ state.busy = false; closeModal(); reload('Scorte'); });
     } else if (type === 'guasto') {
       if (!f.problema || !f.problema.trim()) { alert('Descrivi il problema'); return; }
@@ -4422,7 +4637,7 @@
     plDragStart: plDragStart, plDragOver: plDragOver, plDragLeave: plDragLeave, plDragEnd: plDragEnd, plDrop: plDrop, plDropAzione: plDropAzione,
     plToggleDup: plToggleDup, plDuplica: plDuplica, plSpostaA: plSpostaA,
     rpPersona: rpPersona, rpShiftMonth: rpShiftMonth, rpEsporta: rpEsporta,
-    openAltro: openAltro, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
+    openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
     asSetTab: asSetTab, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
     asFormField: asFormField, asFormTipo: asFormTipo, asFormPerson: asFormPerson, asFormOra: asFormOra, asInvia: asInvia,
     asDecidi: asDecidi, asAnnulla: asAnnulla, asCellClick: asCellClick, asEditSaldo: asEditSaldo,
