@@ -44,6 +44,7 @@ var SCHEMA = {
   Vendita_Prodotto:   ['Categoria', 'Nome prodotto', 'Descrizione', 'Abbinamento', 'Prezzo'],
   Scorte:             ['ID', 'Data', 'Segnalato da', 'Fornitore', 'Prodotto', 'Note', 'Stato', 'Risolto da', 'Reparto'],
   Catalogo_Fornitori: ['Fornitore', 'Prodotto', 'Reparto'],
+  Riposi_Cucina:      ['ID', 'Settimana', 'Dipendente', 'Giorno', 'Modificato da', 'Modificato il'],
   Piatti:             ['ID', 'Nome', 'Categoria', 'Descrizione', 'Ingredienti', 'Porzione', 'Prezzo', 'Allergeni', 'Esaurito', 'Esaurito da', 'Esaurito il', 'Aggiornato da', 'Aggiornato il'],
   Manutenzione:       ['ID', 'Data', 'Segnalato da', 'Locale', 'Problema', 'Note', 'Stato', 'Risolto da'],
   Documenti:          ['Titolo', 'Categoria', 'Contenuto']
@@ -65,7 +66,9 @@ var TIPI_ASSENZA_INIZIALI = [
 var IMPOSTAZIONI_INIZIALI = [
   ['Giorni ferie base', '26'],
   ['Max assenti stesso giorno', '2'],
-  ['Conta domeniche', 'no']
+  ['Conta domeniche', 'no'],
+  ['Riposi cucina', '2026-11-30;Giacomo=lun;Hossain=mar'],
+  ['Gestori riposi cucina', 'Giacomo']
 ];
 
 var MODELLI_INIZIALI = [
@@ -134,7 +137,14 @@ function doGet(e) {
     var io = userFromToken_(p.token);
     if (!(io && isManager_(io))) {
       var chi = String(io ? io.nome : (p.nome || '')).trim().toLowerCase();
-      rows = chi ? rows.filter(function (r) { return String(r.Dipendente || '').trim().toLowerCase() === chi; }) : [];
+      var cucina = (nome === 'Assenze' && gestoreRiposi_(io)) ? utentiReparto_(['cucina']).map(function (n) { return n.toLowerCase(); }) : [];
+      rows = chi ? rows.filter(function (r) {
+        var d = String(r.Dipendente || '').trim().toLowerCase();
+        return d === chi || (cucina.indexOf(d) !== -1 && String(r.Stato || '').toLowerCase() === 'approvata');
+      }).map(function (r) {
+        if (String(r.Dipendente || '').trim().toLowerCase() === chi) return r;
+        return { ID: r.ID, Dipendente: r.Dipendente, Tipo: r.Tipo, Dal: r.Dal, Al: r.Al, Dalle: r.Dalle, Alle: r.Alle, Stato: r.Stato }; // niente note private
+      }) : [];
     }
   }
   if (nome === 'Utenti') {
@@ -164,13 +174,14 @@ function doPost(e) {
     var body = JSON.parse(e.postData.contents);
     var action = body.action || 'add';
     // Scheda che verrà modificata: la segno nel registro a fine salvataggio (blocco finally)
-    daSegnare = body.sheet || ({ reazione: 'Reazioni_Eventi', set_pin: 'Utenti' })[action] || null;
+    daSegnare = body.sheet || ({ reazione: 'Reazioni_Eventi', set_pin: 'Utenti', riposi_regola: 'Impostazioni' })[action] || null;
 
     if (action === 'login') return json_(login_(body));
     if (action === 'set_pin') return json_(setPin_(body));
     if (action === 'notifica_turni') return json_(notificaTurni_(body));
     if (action === 'reazione') return json_(reazione_(body));
     if (action === 'foto_evento') return json_(fotoEvento_(body));
+    if (action === 'riposi_regola') return json_(riposiRegola_(body));
 
     var nome = body.sheet;
     if (!nome || !SCHEMA[nome]) return json_({ error: 'Scheda non valida' });
@@ -179,6 +190,7 @@ function doPost(e) {
 
     if (nome === 'Assenze') return json_(assenze_(sh, body, action));
     if (nome === 'Richieste_Turno') return json_(richiesteTurno_(sh, body, action));
+    if (nome === 'Riposi_Cucina') return json_(riposiCucina_(sh, body, action));
 
     if (SOLO_TITOLARE[nome]) {
       var tit = userFromToken_(body.token);
@@ -357,6 +369,84 @@ function isManager_(u) {
 // Titolare e responsabile hanno gli stessi poteri (approvazioni, eventi, impostazioni)
 function pieniPoteri_(u) {
   return !!u && (u.ruolo === 'titolare' || u.ruolo === 'responsabile');
+}
+
+// ---------- RIPOSI DELLA CUCINA ----------
+// Può gestirli la direzione e chi è scritto in Impostazioni → "Gestori riposi cucina" (nomi separati da virgola)
+function impostazione_(chiave) {
+  var r = readRows_('Impostazioni').filter(function (x) { return String(x.Chiave).trim().toLowerCase() === chiave.toLowerCase(); })[0];
+  return r ? String(r.Valore || '').trim() : '';
+}
+function gestoreRiposi_(u) {
+  if (!u) return false;
+  if (pieniPoteri_(u)) return true;
+  var lista = (impostazione_('Gestori riposi cucina') || 'Giacomo').split(',').map(function (x) { return x.trim().toLowerCase(); });
+  return lista.indexOf(String(u.nome).trim().toLowerCase()) !== -1;
+}
+function giornoIt_(ds) {
+  var p = String(ds).split('-'), d = new Date(+p[0], +p[1] - 1, +p[2]);
+  return ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'][d.getDay()] + ' ' + fmtIt_(ds);
+}
+// Avvisa la direzione e la persona interessata (mai chi ha fatto la modifica)
+function avvisaRiposi_(titolo, testo, me, persone) {
+  var dest = titolari_().concat(persone || []).filter(function (n, i, a) {
+    return n && a.indexOf(n) === i && n.toLowerCase() !== String(me.nome).toLowerCase();
+  });
+  if (dest.length) { try { sendPush_(titolo, testo, dest); } catch (err) { Logger.log(err.message); } }
+}
+// Spostamento del riposo di una settimana: una riga per persona e settimana
+function riposiCucina_(sh, body, action) {
+  var me = userFromToken_(body.token);
+  if (!gestoreRiposi_(me)) return { error: 'I riposi della cucina li può cambiare solo chi li gestisce. Esci e rientra con il tuo PIN.', auth: !me };
+  if (action === 'add') {
+    var d = body.data || {};
+    var sett = String(d.Settimana || '').slice(0, 10), giorno = String(d.Giorno || '').slice(0, 10), chi = String(d.Dipendente || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(sett) || !/^\d{4}-\d{2}-\d{2}$/.test(giorno) || !chi) return { error: 'Dati mancanti.' };
+    if (giorno < sett) return { error: 'Il giorno deve essere nella settimana scelta.' };
+    // Tolgo un eventuale spostamento precedente della stessa persona nella stessa settimana
+    var values = sh.getDataRange().getValues(), h = values[0].map(function (x) { return String(x).trim(); });
+    for (var i = values.length - 1; i >= 1; i--) {
+      if (String(values[i][h.indexOf('Settimana')]).slice(0, 10) === sett && String(values[i][h.indexOf('Dipendente')]).trim().toLowerCase() === chi.toLowerCase()) sh.deleteRow(i + 1);
+    }
+    var row = { ID: Date.now() + '-' + Math.floor(Math.random() * 10000), Settimana: sett, Dipendente: chi, Giorno: giorno,
+      'Modificato da': me.nome, 'Modificato il': Utilities.formatDate(new Date(), 'Europe/Rome', 'yyyy-MM-dd HH:mm') };
+    appendObj_(sh, row);
+    avvisaRiposi_('🔄 Riposo cucina spostato', chi + ' riposa ' + giornoIt_(giorno) + ' (settimana del ' + fmtIt_(sett) + ') · da ' + me.nome, me, [chi]);
+    return { ok: true, id: row.ID };
+  }
+  if (action === 'delete') {
+    var r = findRow_(sh, body);
+    if (r < 0) return { error: 'Riga non trovata' };
+    var o = rowAsObj_(sh, r);
+    sh.deleteRow(r);
+    avvisaRiposi_('🔄 Riposo cucina', String(o.Dipendente) + ': settimana del ' + fmtIt_(String(o.Settimana).slice(0, 10)) + ' torna il riposo normale · da ' + me.nome, me, [String(o.Dipendente).trim()]);
+    return { ok: true };
+  }
+  return { error: 'Azione non permessa' };
+}
+// Regola generale: dalla settimana "dal" in poi, chi riposa il lunedì e chi il martedì (poi si alternano)
+// In Impostazioni → "Riposi cucina" i periodi sono separati da |, es. 2026-11-30;Giacomo=lun;Hossain=mar|2027-01-04;Giacomo=mar;Hossain=lun
+function riposiRegola_(body) {
+  var me = userFromToken_(body.token);
+  if (!gestoreRiposi_(me)) return { error: 'La regola dei riposi la può cambiare solo chi gestisce i riposi della cucina.', auth: !me };
+  var dal = String(body.dal || '').slice(0, 10), giorni = body.giorni || {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dal)) return { error: 'Scegli la settimana.' };
+  var parti = Object.keys(giorni).filter(function (n) { return giorni[n] === 'lun' || giorni[n] === 'mar'; })
+    .map(function (n) { return String(n).replace(/[;|=]/g, '').trim() + '=' + giorni[n]; });
+  if (!parti.length) return { error: 'Dati mancanti.' };
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), im = ss.getSheetByName('Impostazioni');
+  var vecchio = impostazione_('Riposi cucina') || '2026-11-30;Giacomo=lun;Hossain=mar';
+  var periodi = vecchio.split('|').map(function (x) { return x.trim(); })
+    .filter(function (x) { return x && x.slice(0, 10) !== dal; });
+  periodi.push(dal + ';' + parti.join(';'));
+  periodi.sort();
+  var nuovo = periodi.join('|');
+  var r = findRow_(im, { matchField: 'Chiave', matchValue: 'Riposi cucina' });
+  if (r < 0) appendObj_(im, { Chiave: 'Riposi cucina', Valore: nuovo });
+  else im.getRange(r, ensureHeaders_(im, ['Valore']).indexOf('Valore') + 1).setNumberFormat('@').setValue(nuovo);
+  var desc = Object.keys(giorni).map(function (n) { return n + ' ' + (giorni[n] === 'lun' ? 'lunedì' : 'martedì'); }).join(', ');
+  avvisaRiposi_('🔄 Nuova regola riposi cucina', 'Dalla settimana del ' + fmtIt_(dal) + ': ' + desc + ', poi si alternano · da ' + me.nome, me, Object.keys(giorni));
+  return { ok: true };
 }
 
 // ---------- FERIE E PERMESSI ----------

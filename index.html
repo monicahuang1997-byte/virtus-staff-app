@@ -2266,28 +2266,189 @@
   // ── Cucina: calendario automatico (pranzo e cena tutti i giorni, domenica solo pranzo,
   //    un giorno di riposo a testa che si alterna lunedì/martedì ogni settimana)
   // Regola nel foglio Impostazioni → "Riposi cucina" = "2026-11-30;Giacomo=lun;Hossain=mar"
-  function cucinaRegola(){
-    var parts = String(impost('Riposi cucina', '2026-11-30;Giacomo=lun;Hossain=mar')).split(';');
-    var rif = /^\d{4}-\d{2}-\d{2}$/.test(String(parts[0]).trim()) ? parseDate(parts[0].trim()) : parseDate('2026-11-30');
+  var CUC_DEF = '2026-11-30;Giacomo=lun;Hossain=mar';
+  function cucinaPeriodo(seg){
+    var parts = String(seg).split(';'), dal = String(parts[0]).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dal)) return null;
     var map = {};
     parts.slice(1).forEach(function(x){
       var kv = x.split('='); if (kv.length < 2) return;
       var g = kv[1].trim().toLowerCase().slice(0,3);
       if (g === 'lun' || g === 'mar') map[kv[0].trim().toLowerCase()] = g === 'lun' ? 0 : 1;
     });
-    return { rif: mondayOf(rif), map: map };
+    var rif = mondayOf(parseDate(dal));
+    return { dal: fmtDate(rif), rif: rif, map: map };
+  }
+  // Regola valida per la settimana del giorno ds (i periodi nel foglio sono separati da |)
+  function cucinaRegola(ds){
+    ensureLoaded('Impostazioni');
+    var ps = String(impost('Riposi cucina', CUC_DEF)).split('|').map(cucinaPeriodo).filter(Boolean)
+      .sort(function(a,b){ return a.dal < b.dal ? -1 : 1; });
+    if (!ps.length) ps = [cucinaPeriodo(CUC_DEF)];
+    var lun = fmtDate(mondayOf(parseDate(ds || todayStr()))), r = ps[0];
+    ps.forEach(function(x){ if (x.dal <= lun) r = x; });
+    return r;
   }
   function cucinaInRotazione(nome){ return nome != null && cucinaRegola().map.hasOwnProperty(String(nome).trim().toLowerCase()); }
+  function cucinaNome(k){
+    var u = (state.cache.Utenti || []).find(function(x){ return String(val(x,'nome')||'').trim().toLowerCase() === k; });
+    return u ? String(val(u,'nome')).trim() : k.charAt(0).toUpperCase() + k.slice(1);
+  }
+  // Spostamento deciso per quella persona in quella settimana (scheda Riposi_Cucina)
+  function cucinaSpostamento(nome, lun){
+    ensureLoaded('Riposi_Cucina');
+    var k = String(nome).trim().toLowerCase(), trovato = null;
+    (state.cache.Riposi_Cucina || []).forEach(function(r){
+      if (String(val(r,'settimana')||'').slice(0,10) === lun && String(val(r,'dipendente')||'').trim().toLowerCase() === k)
+        trovato = { id: String(val(r,'id')||''), giorno: String(val(r,'giorno')||'').slice(0,10), da: String(val(r,'modificato da')||'') };
+    });
+    return trovato;
+  }
+  // Giorno di riposo previsto dalla regola (senza spostamenti) nella settimana che inizia il lunedì "lun"
+  function cucinaRiposoRegola(nome, lun){
+    var r = cucinaRegola(lun), k = String(nome).trim().toLowerCase();
+    if (!r.map.hasOwnProperty(k)) return null;
+    var sett = Math.round((parseDate(lun) - r.rif) / (7 * 864e5));
+    var giorno = r.map[k]; if (((sett % 2) + 2) % 2 === 1) giorno = 1 - giorno;
+    return fmtDate(addDays(parseDate(lun), giorno));
+  }
+  function cucinaRiposo(nome, lun){
+    var sp = cucinaSpostamento(nome, lun);
+    return sp && sp.giorno ? sp.giorno : cucinaRiposoRegola(nome, lun);
+  }
   function cucinaGiorno(nome, ds){
-    var r = cucinaRegola(), k = String(nome).trim().toLowerCase();
+    var r = cucinaRegola(ds), k = String(nome).trim().toLowerCase();
     if (!r.map.hasOwnProperty(k)) return null;
     var d = parseDate(ds), dow = (d.getDay() + 6) % 7;
-    var sett = Math.round((mondayOf(d) - r.rif) / (7 * 864e5));
-    var giorno = r.map[k]; if (((sett % 2) + 2) % 2 === 1) giorno = 1 - giorno;
     var a = state.cache.Assenze ? asOn(nome, ds, false)[0] : null;
     if (a) return { tipo: 'assenza', label: a.tipo, a: a };
-    if (dow === giorno) return { tipo: 'riposo', label: 'Riposo' };
+    if (cucinaRiposo(nome, fmtDate(mondayOf(d))) === ds) return { tipo: 'riposo', label: 'Riposo' };
     return { tipo: 'lavoro', label: dow === 6 ? 'Solo pranzo' : 'Pranzo e cena' };
+  }
+  // Chi può spostare i riposi: direzione + nomi in Impostazioni → "Gestori riposi cucina"
+  function isGestoreRiposi(){
+    if (!state.user) return false;
+    if (isTitolare(state.user)) return true;
+    return String(impost('Gestori riposi cucina', 'Giacomo')).split(',').map(function(x){ return x.trim().toLowerCase(); })
+      .indexOf(String(state.user.nome).trim().toLowerCase()) !== -1;
+  }
+  function crData(ds){ var d = parseDate(ds); return GIORNI_LABELS[(d.getDay()+6)%7].toLowerCase() + ' ' + d.getDate() + ' ' + MESI_SHORT[d.getMonth()]; }
+
+  // Pagina "Riposi cucina" (direzione e gestori)
+  function renderRiposiCucina(){
+    ['Impostazioni','Riposi_Cucina','Assenze','Utenti'].forEach(function(x){ ensureLoaded(x); });
+    var c = state.cache;
+    if (!c.Impostazioni || !c.Riposi_Cucina || !c.Assenze || !c.Utenti) return '<div>' + renderTopBar('Riposi cucina') + '<div class="center-loading">Carico i riposi…</div></div>';
+    if (!isGestoreRiposi()) return '<div>' + renderTopBar('Riposi cucina') + '<div class="empty-state">Questa pagina è per chi gestisce i riposi della cucina.</div></div>';
+    var lun0 = mondayOf(new Date()), t = todayStr(), html = '';
+    var oggiR = cucinaRegola(), nomiOggi = Object.keys(oggiR.map).map(cucinaNome);
+    html += '<div class="as-card"><div class="as-title">Regola</div><div class="as-item-sub" style="font-size:13.5px;">' +
+      'Dalla settimana del ' + crData(oggiR.dal) + ': ' + nomiOggi.map(function(n){ return '<b>' + esc(n) + '</b> riposa ' + (oggiR.map[n.toLowerCase()] ? 'il martedì' : 'il lunedì'); }).join(', ') +
+      '. Poi si danno il cambio ogni settimana.</div>' +
+      '<button class="btn-submit" style="margin-top:10px;background:rgba(20,15,40,0.06);" onclick="App.crRegola()">Cambia la regola</button></div>';
+    for (var w = 0; w < 6; w++) {
+      var lun = fmtDate(addDays(lun0, w * 7)), dom = fmtDate(addDays(lun0, w * 7 + 6)), r = cucinaRegola(lun);
+      var righe = Object.keys(r.map).map(function(k){
+        var nome = cucinaNome(k), sp = cucinaSpostamento(nome, lun), rip = cucinaRiposo(nome, lun), pc = personColor(nome);
+        var ass = asRows().filter(function(a){ return a.nome.toLowerCase() === k && a.stato === 'approvata' && a.dal <= dom && a.al >= lun; });
+        return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid rgba(20,15,40,0.06);">' +
+          '<span class="dash-av" style="background:' + pc.bg + ';color:' + pc.fg + ';">' + esc(initials(nome)) + '</span>' +
+          '<div style="flex:1;min-width:0;"><div style="font-weight:700;">' + esc(nome) + '</div>' +
+          '<div class="as-item-sub" style="margin-top:2px;">Riposo: <b>' + crData(rip) + '</b>' + (sp ? ' · spostato' + (sp.da ? ' da ' + esc(sp.da) : '') : '') +
+          (ass.length ? '<br>' + ass.map(function(a){ return esc(a.tipo) + ' ' + (a.dal === a.al ? fmtShort(a.dal) : fmtShort(a.dal) + '–' + fmtShort(a.al)); }).join(' · ') : '') + '</div></div>' +
+          (sp ? '<button class="chip" onclick="App.crAnnulla(\'' + esc(sp.id) + '\')">Annulla</button>' : '') +
+          '<button class="chip chip-active" onclick="App.crSposta(\'' + lun + '\',\'' + esc(nome).replace(/'/g, "\\'") + '\')">Sposta</button></div>';
+      }).join('');
+      html += '<div class="as-card"><div class="as-title">' + (w === 0 ? 'Questa settimana' : w === 1 ? 'Prossima settimana' : 'Settimana') + ' · ' + crData(lun) + ' – ' + crData(dom) + '</div>' + righe + '</div>';
+    }
+    var nomiCuc = Object.keys(oggiR.map);
+    var ferie = asRows().filter(function(a){ return nomiCuc.indexOf(a.nome.toLowerCase()) !== -1 && a.stato === 'approvata' && a.al >= t; })
+      .sort(function(a,b){ return a.dal.localeCompare(b.dal); });
+    html += '<div class="section-label">Ferie e permessi della cucina</div>' + (ferie.length ? ferie.map(function(a){
+      var col = asColore(a.tipo);
+      return '<div class="as-item" style="border-left-color:' + col.bd + ';"><b>' + esc(a.nome) + '</b> · ' + esc(a.tipo) +
+        '<div class="as-item-sub">' + (a.dal === a.al ? crData(a.dal) : crData(a.dal) + ' → ' + crData(a.al)) + '</div></div>';
+    }).join('') : '<div class="empty-hint">Nessuna ferie in programma.</div>');
+    return '<div>' + renderTopBar('Riposi cucina') + html + '</div>';
+  }
+  function fmtShort(ds){ var d = parseDate(ds); return d.getDate() + ' ' + MESI_SHORT[d.getMonth()]; }
+  function crSposta(lun, nome){ state.crForm = { lun: lun, nome: nome, giorno: cucinaRiposo(nome, lun) }; state.activeModal = 'cr_sposta'; render(); }
+  function crScegli(ds){ if (state.crForm) { state.crForm.giorno = ds; render(); } }
+  function crSalvaSposta(){
+    var f = state.crForm; if (!f || state.busy) return;
+    if (f.giorno === cucinaRiposoRegola(f.nome, f.lun)) {
+      var sp = cucinaSpostamento(f.nome, f.lun);
+      if (sp) { crAnnulla(sp.id, true); return; }
+      state.activeModal = null; render(); return;
+    }
+    state.busy = true; render();
+    apiPost({ sheet: 'Riposi_Cucina', data: { Settimana: f.lun, Dipendente: f.nome, Giorno: f.giorno } }).then(crDopo('Riposi_Cucina', 'Riposo spostato ✅'));
+  }
+  function crAnnulla(id, senzaChiedere){
+    if (state.busy || !id) return;
+    if (!senzaChiedere && !confirm('Tornare al riposo normale per questa settimana?')) return;
+    state.busy = true; render();
+    apiPost({ sheet: 'Riposi_Cucina', action: 'delete', id: id }).then(crDopo('Riposi_Cucina', 'Torna il riposo normale ✅'));
+  }
+  function crDopo(sheet, msg){
+    return function(res){
+      state.busy = false;
+      if (!res || res.error) { if (!(res && res.auth)) alert((res && res.error) || 'Errore'); render(); return; }
+      state.activeModal = null; reload(sheet); render();
+      setTimeout(function(){ alert(msg); }, 250);
+    };
+  }
+  function crRegola(){
+    var lun = fmtDate(mondayOf(new Date())), r = cucinaRegola(lun), giorni = {};
+    Object.keys(r.map).forEach(function(k){ var nome = cucinaNome(k); giorni[nome] = parseDate(cucinaRiposoRegola(nome, lun)).getDay() === 1 ? 'lun' : 'mar'; });
+    state.crForm = { dal: lun, giorni: giorni }; state.activeModal = 'cr_regola'; render();
+  }
+  function crRegolaSett(ds){ if (state.crForm) { state.crForm.dal = ds; render(); } }
+  function crRegolaGiorno(nome, g){
+    var f = state.crForm; if (!f) return;
+    f.giorni[nome] = g;
+    var altri = Object.keys(f.giorni).filter(function(n){ return n !== nome; });
+    if (altri.length === 1) f.giorni[altri[0]] = g === 'lun' ? 'mar' : 'lun'; // in due: uno lunedì, l'altro martedì
+    render();
+  }
+  function crSalvaRegola(){
+    var f = state.crForm; if (!f || state.busy) return;
+    state.busy = true; render();
+    apiPost({ action: 'riposi_regola', dal: f.dal, giorni: f.giorni }).then(crDopo('Impostazioni', 'Regola salvata ✅'));
+  }
+  function renderCrModal(type){
+    var f = state.crForm || {}, body, titolo, salva;
+    if (state.busy) body = '<div class="center-loading">Salvataggio in corso…</div>';
+    else if (type === 'cr_sposta') {
+      titolo = 'Sposta il riposo di ' + esc(f.nome);
+      var norm = cucinaRiposoRegola(f.nome, f.lun), chips = '';
+      for (var i = 0; i < 7; i++) {
+        var ds = fmtDate(addDays(parseDate(f.lun), i));
+        chips += '<button class="chip' + (f.giorno === ds ? ' chip-active' : '') + '" style="margin:0 6px 8px 0;" onclick="App.crScegli(\'' + ds + '\')">' + crData(ds) + (ds === norm ? ' ·  normale' : '') + '</button>';
+      }
+      body = '<div class="as-item-sub" style="margin-bottom:10px;">Settimana del ' + crData(f.lun) + '. Scegli il nuovo giorno di riposo: dalla settimana dopo si torna alla rotazione normale.</div>' +
+        '<div style="display:flex;flex-wrap:wrap;">' + chips + '</div>' +
+        '<button class="btn-submit" onclick="App.crSalvaSposta()">Salva e avvisa</button>';
+    } else {
+      titolo = 'Cambia la regola dei riposi';
+      var sett = '';
+      for (var w = 0; w < 8; w++) {
+        var l = fmtDate(addDays(mondayOf(new Date()), w * 7));
+        sett += '<option value="' + l + '"' + (f.dal === l ? ' selected' : '') + '>Settimana del ' + crData(l) + '</option>';
+      }
+      var persone = Object.keys(f.giorni || {}).map(function(n){
+        var q = esc(n).replace(/'/g, "\\'");
+        return '<div style="display:flex;align-items:center;gap:8px;margin-top:10px;"><b style="flex:1;">' + esc(n) + '</b>' +
+          '<button class="chip' + (f.giorni[n] === 'lun' ? ' chip-active' : '') + '" onclick="App.crRegolaGiorno(\'' + q + '\',\'lun\')">Lunedì</button>' +
+          '<button class="chip' + (f.giorni[n] === 'mar' ? ' chip-active' : '') + '" onclick="App.crRegolaGiorno(\'' + q + '\',\'mar\')">Martedì</button></div>';
+      }).join('');
+      body = '<div class="field"><div class="field-label">Da quando</div><select onchange="App.crRegolaSett(this.value)">' + sett + '</select></div>' +
+        '<div class="field-label">Chi riposa in quella settimana</div>' + persone +
+        '<div class="as-item-sub" style="margin-top:12px;">Le settimane dopo si danno il cambio in automatico. Gli spostamenti singoli già fatti restano.</div>' +
+        '<button class="btn-submit" onclick="App.crSalvaRegola()">Salva e avvisa</button>';
+    }
+    return '<div class="overlay" onclick="App.closeModal()"><div class="sheet" onclick="event.stopPropagation()">' +
+      '<div class="sheet-header"><div class="sheet-title">' + (titolo || 'Riposi cucina') + '</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' + body + '</div></div>';
   }
   var CUC_COL = { bg: 'oklch(0.95 0.05 60)', bd: 'oklch(0.82 0.09 60)', fg: 'oklch(0.42 0.11 55)' };
   function cucinaBadge(nome, ds, cls){
@@ -2311,7 +2472,8 @@
     }
     var info = '<div class="as-card"><div class="as-title">Il tuo orario</div>' +
       '<div class="as-item-sub" style="font-size:14px;line-height:1.5;">Pranzo e cena tutti i giorni, la domenica solo pranzo.<br>Riposo: ' + (riposi.join(' · ') || '—') + '.</div></div>';
-    return '<div>' + renderTopBarWithAction('Calendario', addBtn) + info + asRenderMie() + '</div>';
+    var gest = isGestoreRiposi() ? '<button class="btn-submit" style="margin-top:12px;" onclick="App.goto(\'riposicucina\')">Gestisci riposi cucina</button>' : '';
+    return '<div>' + renderTopBarWithAction('Calendario', addBtn) + info.replace(/<\/div><\/div>$/, '</div>' + gest + '</div>') + asRenderMie() + '</div>';
   }
 
   function asLimite(){ return parseInt(impost('Max assenti stesso giorno', '2'), 10) || 2; }
@@ -3750,6 +3912,7 @@
     v.push({ k:'piatti', i:'piatto', l:'Piatti e allergeni' }, { k:'assenze', i:'ombrellone', l:'Ferie e permessi' }, { k:'vendita', i:'calice', l:'Vendita e prodotto' }, { k:'scorte', i:'scatola', l:'Scorte' },
       { k:'manutenzione', i:'chiave_inglese', l:'Manutenzione' }, { k:'documenti', i:'documento', l:'Documenti' });
     if (man) v.push({ k:'report', i:'orologio', l:'Report ore' });
+    if (isGestoreRiposi()) v.push({ k:'riposicucina', i:'calendario', l:'Riposi cucina' });
     return v;
   }
   function renderTabbar(){
@@ -4016,7 +4179,7 @@
     if (dc) { ensureLoaded(dc.sheet); return hasUnseen(dc.sheet, dc.urgentOnly); }
     return false;
   }
-  var ICONA_SEZIONE = { home:'home', planner:'griglia', turni:'calendario', assenze:'ombrellone', report:'orologio', todo:'checklist', checklist:'checklist',
+  var ICONA_SEZIONE = { riposicucina:'calendario', home:'home', planner:'griglia', turni:'calendario', assenze:'ombrellone', report:'orologio', todo:'checklist', checklist:'checklist',
     bacheca:'megafono', news:'notizie', piatti:'piatto', eventi:'stella', vendita:'calice', scorte:'scatola', manutenzione:'chiave_inglese', documenti:'documento', cruscotto:'grafico' };
   function renderSidebar(){
     var items = [{ k:'home', l:'Home' }];
@@ -4027,6 +4190,7 @@
       if (m.key === 'assenze' && isManager(state.user)) items.push({ k:'report', l:'Report ore' });
       if (m.key === 'news') items.push({ k:'piatti', l:'Piatti e allergeni' });
     });
+    if (isGestoreRiposi()) items.push({ k:'riposicucina', l:'Riposi cucina' });
     items.forEach(function(it){ it.i = icona(ICONA_SEZIONE[it.k] || 'documento'); });
     var role = state.user.ruolo === 'titolare' ? 'Titolare' : state.user.ruolo === 'responsabile' ? 'Responsabile' : 'Dipendente';
     return '<nav class="side"><div class="side-brand">🎾 Virtus Staff</div><div class="side-user">' + esc(state.user.nome) + ' · ' + role + '</div>' +
@@ -4219,6 +4383,7 @@
       case 'cruscotto': return renderHome(); // sezione tolta: ora c'è il Report ore
       case 'planner': return canManageTurni(state.user) ? renderPlanner(false) : renderPlanner(true);
       case 'assenze': return renderAssenze();
+      case 'riposicucina': return renderRiposiCucina();
       case 'report': return isManager(state.user) ? renderReport() : renderHome();
       case 'eventi': return renderEventi();
       case 'piatti': return renderPiatti();
@@ -4509,6 +4674,7 @@
     if (type === 'pt_form') return renderPtModal();
     if (type === 'popup_richieste') return renderPopupRichieste();
     if (type === 'td_form') return renderTdModal();
+    if (type && type.indexOf('cr_') === 0) return renderCrModal(type);
 
     if (type === 'ferieRange') {
       var pf = state.pendingFerie;
@@ -4709,7 +4875,7 @@
     plToggleDup: plToggleDup, plDuplica: plDuplica, plSpostaA: plSpostaA,
     rpPersona: rpPersona, rpShiftMonth: rpShiftMonth, rpEsporta: rpEsporta,
     openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
-    asSetTab: asSetTab, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
+    asSetTab: asSetTab, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
     asFormField: asFormField, asFormTipo: asFormTipo, asFormPerson: asFormPerson, asFormOra: asFormOra, asInvia: asInvia,
     asDecidi: asDecidi, asAnnulla: asAnnulla, asCellClick: asCellClick, asEditSaldo: asEditSaldo,
     asTipoField: asTipoField, asTipoColore: asTipoColore, asAddTipo: asAddTipo, asDelTipo: asDelTipo,
