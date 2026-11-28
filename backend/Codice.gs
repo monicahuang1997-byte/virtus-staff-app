@@ -588,10 +588,11 @@ function capisciOrdineVocale_(testo, reparto) {
   return out;
 }
 function aggiungiOrdineVocale_(me, testo) {
-  var rep = me.reparto === 'cucina' ? 'cucina' : me.reparto === 'sala' ? 'sala' : '';
+  // La cucina ordina solo dai suoi fornitori; sala e responsabili da tutti (il reparto lo decide il fornitore)
+  var rep = me.reparto === 'cucina' ? 'cucina' : '';
   var c = capisciOrdineVocale_(testo, rep);
   if (!c.prodotto) return { error: 'Non ho capito il prodotto. Riprova, ad esempio: "Metro pane da toast 6 confezioni".' };
-  if (!rep) rep = FORNITORI_VOCE.sala.indexOf(c.fornitore) !== -1 ? 'sala' : 'cucina';
+  if (!rep) rep = FORNITORI_VOCE.cucina.indexOf(c.fornitore) !== -1 ? 'cucina' : 'sala';
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Scorte');
   var dove = (c.fornitore ? c.fornitore : 'Altro');
   // Già in lista? Aggiorno la quantità invece di doppiare

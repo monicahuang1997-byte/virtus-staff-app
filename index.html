@@ -521,8 +521,15 @@
   function vedeReparto(rep){ var m = mioReparto(); return isTitolare(state.user) || m === 'entrambi' || m === rep; }
   function repLabel(r){ return r === 'cucina' ? 'Cucina' : r === 'entrambi' ? 'Sala e cucina' : 'Sala'; }
   // Reparto attivo nelle scorte: chi è di un solo reparto vede il suo, la direzione sceglie
-  function scRep(){ var m = mioReparto(); if (m !== 'entrambi' && !isTitolare(state.user)) return m; return state.scRep || 'sala'; }
-  function fornitoriAttivi(){ return FORNITORI_REPARTO[scRep()] || FORNITORI_REPARTO.sala; }
+  function scRep(){ return mioReparto() === 'cucina' ? 'cucina' : 'tutti'; }
+  function fornitoriAttivi(){ return scRep() === 'cucina' ? FORNITORI_REPARTO.cucina : FORNITORI_REPARTO.cucina.concat(FORNITORI_REPARTO.sala); }
+  // Reparto di un ordine: lo decide il fornitore (Metro/Pregis/Fruttarolo = cucina, gli altri = sala)
+  function scRepDi(fo){
+    if (scRep() === 'cucina') return 'cucina';
+    var f = String(fo || '').trim().toLowerCase();
+    if (FORNITORI_REPARTO.cucina.some(function(x){ return x.toLowerCase() === f; })) return 'cucina';
+    return 'sala';
+  }
   var GIORNI_LABELS = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
   var MESI_SHORT = ['gen','feb','mar','apr','mag','giu','lug','ago','set','ott','nov','dic'];
   var HOUR_START = 7, HOUR_END = 24;
@@ -534,7 +541,7 @@
     { key: 'todo', icon: '✅', label: 'Cose da fare' },
     { key: 'news', icon: '📣', label: 'Cosa succede' },
     { key: 'vendita', icon: '🍷', label: 'Vendita e prodotto' },
-    { key: 'scorte', icon: '📦', label: 'Scorte' },
+    { key: 'scorte', icon: '📦', label: 'Ordini da fare' },
     { key: 'manutenzione', icon: '🛠️', label: 'Manutenzione' },
     { key: 'documenti', icon: '📄', label: 'Documenti' },
   ];
@@ -1397,7 +1404,7 @@
       setSeen('Scorte', rowsLatestTs(rows, false));
       var rep = scRep();
       var filtered = rows.filter(function(r){
-        if ((String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') !== rep) return false;
+        if (rep !== 'tutti' && (String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') !== rep) return false;
         var stato = String(val(r,'stato')||'').toLowerCase();
         var resolved = stato.indexOf('risolt') === 0;
         if (f === 'aperte') return !resolved || (scSpesa(val(r,'fornitore')) && String(val(r,'risolto il')||'').slice(0,10) === todayStr());
@@ -1445,10 +1452,8 @@
       body = (f === 'aperte' ? scRapidiHtml(rows) : '') + (sectionsHtml || '<div class="empty-state">Nessuna segnalazione.</div>');
     }
     var addBtn = '<button class="btn-round" onclick="App.openModal(\'scorta\')">+</button>';
-    var repChips = (isTitolare(state.user) || mioReparto() === 'entrambi') ? '<div class="chip-row">' + ['sala','cucina'].map(function(r){
-      return '<button class="chip ' + (scRep() === r ? 'chip-active' : '') + '" onclick="App.scSetRep(\'' + r + '\')">Lista ' + repLabel(r).toLowerCase() + '</button>';
-    }).join('') + '</div>' : '<div class="screen-sub" style="margin-top:6px;">Lista della spesa: ' + repLabel(scRep()).toLowerCase() + '</div>';
-    return '<div>' + renderTopBarWithAction(soloCucina() ? 'Ordini da fare' : 'Scorte', addBtn) + repChips + '<div class="chip-row">' + chips + '</div>' + body + '</div>';
+    var repChips = '';
+    return '<div>' + renderTopBarWithAction('Ordini da fare', addBtn) + repChips + '<div class="chip-row">' + chips + '</div>' + body + '</div>';
   }
 
   // Fornitori con la lista da spuntare (spesa fatta di persona) e fornitori a cui si scrive su WhatsApp
@@ -1475,7 +1480,7 @@
     var rep = scRep();
     var aperti = (state.cache.Scorte || []).filter(function(r){
       return String(val(r,'fornitore')||'').trim().toLowerCase() === String(fo).toLowerCase() && !scPreso(r) &&
-        (String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') === rep;
+        (rep === 'tutti' || (String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') === rep);
     });
     if (!aperti.length) return;
     var testo = 'Buongiorno! Ordine per la Virtus Tennis:\n' + aperti.map(function(r){
@@ -1496,7 +1501,7 @@
   function scRapidiHtml(rows){
     var rep = scRep(), conta = {}, aperti = {};
     rows.forEach(function(r){
-      if ((String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') !== rep) return;
+      if (rep !== 'tutti' && (String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') !== rep) return;
       var fo = String(val(r,'fornitore')||'').trim(), pr = String(val(r,'prodotto')||'').trim();
       if (!pr) return;
       var k = fo.toLowerCase() + '|' + pr.toLowerCase();
@@ -1517,7 +1522,7 @@
     var q = prompt('Quanti/quanto "' + x.pr + '"? (puoi lasciare vuoto)', '');
     if (q === null) return;
     state.busy = true; render();
-    apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: x.fo, Prodotto: x.pr, 'Quantità': q.trim(), Note: '', Stato: 'da ordinare', Reparto: scRep() } })
+    apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: x.fo, Prodotto: x.pr, 'Quantità': q.trim(), Note: '', Stato: 'da ordinare', Reparto: scRepDi(x.fo) } })
       .then(function(res){ state.busy = false; if (res && res.error) { if (!res.auth) alert(res.error); render(); return; } reload('Scorte'); });
   }
   function scQta(p, v){ var f = state.form; if (!f) return; if (!f.qta) f.qta = {}; f.qta[p] = v; }
@@ -4021,7 +4026,7 @@
     if (screen === 'planner' || screen === 'turni') return 'turni';
     if (screen === 'bacheca' || screen === 'eventi' || screen === 'news') return 'news';
     if (screen === 'todo' || screen === 'preparazioni') return 'todo';
-    if (screen === 'scorte' && soloCucina()) return 'scorte';
+    if (screen === 'scorte') return 'scorte';
     return 'altro';
   }
   function soloCucina(){ return mioReparto() === 'cucina'; }
@@ -4082,9 +4087,8 @@
     var v = [];
     v.push({ k:'piatti', i:'piatto', l:'Piatti e allergeni' }, { k:'assenze', i:'ombrellone', l:'Ferie e permessi' });
     if (!cuc) v.push({ k:'vendita', i:'calice', l:'Vendita e prodotto' });
-    if (cuc) v.unshift({ k:'news', i:'notizie', l:'Cosa succede' });
-    if (cuc || vedePrep()) v.push({ k:'siri', i:'microfono', l:'Collega Siri' });
-    else v.push({ k:'scorte', i:'scatola', l:'Scorte' });
+    v.unshift({ k:'news', i:'notizie', l:'Cosa succede' });
+    v.push({ k:'siri', i:'microfono', l:'Collega Siri' });
     if (!cuc && vedePrep()) v.push({ k:'preparazioni', i:'checklist', l:'Preparazioni cucina' });
     v.push({ k:'manutenzione', i:'chiave_inglese', l:'Manutenzione' }, { k:'documenti', i:'documento', l:'Documenti' });
     if (man) v.push({ k:'report', i:'orologio', l:'Report ore' });
@@ -4098,7 +4102,7 @@
       { k:'home', i:'home', l:'Home', go:'home' },
       { k:'turni', i:'calendario', l: (!gest && cucinaInRotazione(state.user.nome)) ? 'Calendario' : 'Turni', go: turniDest, dot: moduleUnseen(turniDest) },
       soloCucina() ? { k:'todo', i:'checklist', l:'Preparazioni', go:'preparazioni' } : { k:'todo', i:'checklist', l:'Da fare', go:'todo', dot: moduleUnseen('todo') },
-      soloCucina() ? { k:'scorte', i:'scatola', l:'Ordini', go:'scorte', dot: moduleUnseen('scorte') } : { k:'news', i:'notizie', l:'Cosa succede', go:'news', dot: moduleUnseen('news') },
+      { k:'scorte', i:'scatola', l:'Ordini', go:'scorte', dot: moduleUnseen('scorte') },
       { k:'altro', i:'menu', l:'Altro', go: null, dot: altroVoci().some(function(x){ return moduleUnseen(x.k); }) }
     ];
     var act = state.activeModal === 'menu_altro' ? 'altro' : tabKeyFor(state.screen);
@@ -4363,7 +4367,7 @@
     MODULES.forEach(function(m){
       if (m.key === 'turni' && canManageTurni(state.user)) return; // per chi gestisce c'è il Pianificatore
       if (m.key === 'vendita' && soloCucina()) return;
-      items.push({ k: m.key, l: m.key === 'scorte' && soloCucina() ? 'Ordini da fare' : m.label });
+      items.push({ k: m.key, l: m.label });
       if (m.key === 'assenze' && isManager(state.user)) items.push({ k:'report', l:'Report ore' });
       if (m.key === 'news') items.push({ k:'piatti', l:'Piatti e allergeni' });
     });
@@ -4700,7 +4704,7 @@
     var chain = Promise.resolve();
     daInviare.forEach(function(p){
       chain = chain.then(function(){
-        return apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: p, 'Quantità': String((f.qta || {})[p] || '').trim(), Note: '', Stato: 'da ordinare', Reparto: scRep() } });
+        return apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: p, 'Quantità': String((f.qta || {})[p] || '').trim(), Note: '', Stato: 'da ordinare', Reparto: scRepDi(f.fornitore) } });
       });
     });
     chain.then(function(){
@@ -4719,7 +4723,7 @@
   }
 
   // ---------- Modals ----------
-  var MODAL_TITLES = { bacheca: 'Nuovo avviso', scorta: 'Segnala scorta', guasto: 'Segnala guasto', nota_turno: 'La tua nota sui turni', set_pin: 'Imposta il tuo PIN' };
+  var MODAL_TITLES = { bacheca: 'Nuovo avviso', scorta: 'Aggiungi ordine', guasto: 'Segnala guasto', nota_turno: 'La tua nota sui turni', set_pin: 'Imposta il tuo PIN' };
 
   function openModal(type){
     state.form = { locale: LOCALI[0], fornitore: fornitoriAttivi()[0], note: '', messaggio: '', priorita: 'normale', prodotto: '', problema: '', nota: '', pin: '', pinConfirm: '', destinatario: '', selezionati: [] };
@@ -4805,7 +4809,7 @@
       var prodotto = cleanSpoken(rest);
       if (!prodotto) { state.voiceFeedback = 'Dimmi anche il prodotto da segnalare, es. "scorte Partesa acqua naturale in plastica".'; render(); return; }
       state.busy = true;
-      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: fornitore, Prodotto: prodotto, Note: '', Stato: 'da ordinare', Reparto: scRep() } })
+      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: fornitore, Prodotto: prodotto, Note: '', Stato: 'da ordinare', Reparto: scRepDi(fornitore) } })
         .then(function(){ state.busy = false; reload('Scorte'); });
       feedback = 'Aggiunto a Scorte' + (fornitore ? ' (' + fornitore + ')' : '') + ': "' + prodotto + '".';
     } else if (text.indexOf('guast') !== -1 || text.indexOf('rott') !== -1 || text.indexOf('manutenzione') !== -1) {
@@ -5010,7 +5014,7 @@
     }
 
     return '<div class="overlay" onclick="App.closeModal()"><div class="sheet" onclick="event.stopPropagation()">' +
-      '<div class="sheet-header"><div class="sheet-title">' + (type === 'scorta' && soloCucina() ? 'Aggiungi ordine' : MODAL_TITLES[type]) + '</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' +
+      '<div class="sheet-header"><div class="sheet-title">' + MODAL_TITLES[type] + '</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' +
       body + '<button class="btn-submit" onclick="App.submitModal()">Salva</button>' +
     '</div></div>';
   }
@@ -5027,7 +5031,7 @@
     } else if (type === 'scorta') {
       if (!f.prodotto || !f.prodotto.trim()) { alert('Indica il prodotto'); return; }
       state.busy = true;
-      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: f.prodotto.trim(), 'Quantità': String(f.quantita || '').trim(), Note: f.note || '', Stato: 'da ordinare', Reparto: scRep() } })
+      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: f.prodotto.trim(), 'Quantità': String(f.quantita || '').trim(), Note: f.note || '', Stato: 'da ordinare', Reparto: scRepDi(f.fornitore) } })
         .then(function(){ state.busy = false; closeModal(); reload('Scorte'); });
     } else if (type === 'guasto') {
       if (!f.problema || !f.problema.trim()) { alert('Descrivi il problema'); return; }
