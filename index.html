@@ -3550,11 +3550,12 @@
     }
     // Cose da fare condivise: le prime aperte (urgenti, scadute e mie per prime)
     if (c.Da_Fare) {
-      var aperte = tdOrdina(tdRows().filter(function(x){ return !x.fatto && tdVisibile(x); }));
-      html += '<div class="dash-group" style="margin-top:' + (html ? '10px' : '0') + ';">Cose da fare' + (aperte.length ? ' (' + aperte.length + ')' : '') + '</div>' +
+      var cucH = soloCucina();
+      var aperte = tdOrdina(tdLista(cucH).filter(function(x){ return !x.fatto; }));
+      html += '<div class="dash-group" style="margin-top:' + (html ? '10px' : '0') + ';">' + (cucH ? 'Preparazioni' : 'Cose da fare') + (aperte.length ? ' (' + aperte.length + ')' : '') + '</div>' +
         (aperte.length ? aperte.slice(0, 5).map(function(x){ return tdItemHtml(x, true); }).join('') : '<div class="dash-empty">Niente in sospeso ✨</div>') +
-        '<button class="dash-link" style="padding:8px 0 0;" onclick="App.tdOpen()">+ Aggiungi</button>' +
-        (aperte.length > 5 ? ' <button class="dash-link" style="padding:8px 0 0;" onclick="App.goto(\'todo\')">Vedi tutte →</button>' : '');
+        '<button class="dash-link" style="padding:8px 0 0;" onclick="App.tdOpen(' + (cucH ? 'true' : 'false') + ')">+ Aggiungi</button>' +
+        (aperte.length > 5 ? ' <button class="dash-link" style="padding:8px 0 0;" onclick="App.goto(\'' + (cucH ? 'preparazioni' : 'todo') + '\')">Vedi tutte →</button>' : '');
     }
     return html || '<div class="dash-empty">Tutto in ordine ✨</div>';
   }
@@ -3568,12 +3569,20 @@
     tdMemo.rows = (src || []).map(function(r){
       return { id: r[findKey(r,'ID')], testo: String(val(r,'testo')||'').trim(), per: String(val(r,'per')||'').trim(),
         entro: String(val(r,'entro')||'').slice(0,10), urgente: siNo(val(r,'urgente')), autore: String(val(r,'creato da')||'').trim(),
-        creato: String(val(r,'creato il')||''), fatto: siNo(val(r,'fatto')), fattoDa: String(val(r,'fatto da')||''), fattoIl: String(val(r,'fatto il')||'') };
+        creato: String(val(r,'creato il')||''), fatto: siNo(val(r,'fatto')), fattoDa: String(val(r,'fatto da')||''), fattoIl: String(val(r,'fatto il')||''),
+        prep: String(val(r,'reparto')||'').trim().toLowerCase() === 'cucina' };
     }).filter(function(x){ return x.testo; });
     return tdMemo.rows;
   }
   function tdMia(x){ return x.per && x.per.toLowerCase() === state.user.nome.toLowerCase(); }
-  function tdVisibile(x){ return !x.per || tdMia(x) || x.autore.toLowerCase() === state.user.nome.toLowerCase() || isManager(state.user); }
+  function tdVisibile(x){ return !x.prep && (!x.per || tdMia(x) || x.autore.toLowerCase() === state.user.nome.toLowerCase() || isManager(state.user)); }
+  // Preparazioni della cucina: le vedono la cucina e chi è in Impostazioni → "Vede preparazioni" (di base Luca)
+  function vedePrep(){
+    if (!state.user) return false;
+    if (mioReparto() === 'cucina') return true;
+    return String(impost('Vede preparazioni', 'Luca')).split(',').map(function(x){ return x.trim().toLowerCase(); }).indexOf(String(state.user.nome).trim().toLowerCase()) !== -1;
+  }
+  function tdLista(prep){ return tdRows().filter(function(x){ return prep ? (x.prep && vedePrep()) : tdVisibile(x); }); }
   function tdScaduta(x){ return !x.fatto && x.entro && x.entro < todayStr(); }
   function tdOrdina(list){
     return list.slice().sort(function(a,b){
@@ -3589,21 +3598,23 @@
     if (x.entro) meta.push('<span style="' + (tdScaduta(x) ? 'color:var(--danger);font-weight:700;' : '') + '">entro ' + (x.entro === todayStr() ? 'oggi' : tdDataBreve(x.entro)) + (tdScaduta(x) ? ' · in ritardo' : '') + '</span>');
     if (!compatto && x.autore) meta.push('da ' + esc(x.autore));
     if (x.fatto) meta = ['fatto da ' + esc(x.fattoDa || '—') + (x.fattoIl ? ' · ' + tdDataBreve(x.fattoIl.slice(0,10)) : '')];
-    var puoTogliere = !compatto && (isManager(state.user) || x.autore.toLowerCase() === state.user.nome.toLowerCase());
+    var puoTogliere = !compatto && (isManager(state.user) || x.autore.toLowerCase() === state.user.nome.toLowerCase() || (x.prep && vedePrep()));
     return '<div class="td-item' + (x.fatto ? ' td-done' : '') + (x.urgente && !x.fatto ? ' td-urg' : '') + '">' +
       '<button class="td-check" title="' + (x.fatto ? 'Riapri' : 'Segna come fatto') + '" onclick="App.tdSpunta(\'' + esc(x.id) + '\')">' + (x.fatto ? '✓' : '') + '</button>' +
       '<div class="td-body"><div class="td-text">' + (x.urgente && !x.fatto ? '<span class="td-badge">Urgente</span>' : '') + esc(x.testo) + '</div>' +
       '<div class="td-meta">' + meta.join(' · ') + '</div></div>' +
       (puoTogliere ? '<button class="as-x" title="Elimina" onclick="App.tdElimina(\'' + esc(x.id) + '\')">&times;</button>' : '') + '</div>';
   }
-  function renderTodo(){
+  function renderTodo(prep){
     ensureLoaded('Da_Fare');
     ensureLoaded('Utenti');
+    ensureLoaded('Impostazioni');
+    state.tdModo = prep ? 'prep' : '';
     if (!state.tdFiltro) state.tdFiltro = 'aperte';
-    var top = renderTopBarWithAction('Cose da fare', '<button class="btn-round" onclick="App.tdOpen()">+</button>');
+    var top = renderTopBarWithAction(prep ? 'Preparazioni' : 'Cose da fare', '<button class="btn-round" onclick="App.tdOpen(' + (prep ? 'true' : '') + ')">+</button>');
     if (!state.cache.Da_Fare) return '<div>' + top + '<div class="center-loading">Carico…</div></div>';
     setSeen('Da_Fare', rowsLatestTs(state.cache.Da_Fare, false));
-    var tutte = tdRows().filter(tdVisibile);
+    var tutte = tdLista(prep);
     var filtri = [{ k:'aperte', l:'Da fare' }, { k:'mie', l:'Per me' }, { k:'fatte', l:'Fatte' }];
     var chips = '<div class="chip-row">' + filtri.map(function(f){
       return '<button class="chip ' + (state.tdFiltro === f.k ? 'chip-active' : '') + '" onclick="App.tdFiltro(\'' + f.k + '\')">' + f.l + '</button>';
@@ -3612,13 +3623,14 @@
     if (state.tdFiltro === 'fatte') list = tutte.filter(function(x){ return x.fatto; }).sort(function(a,b){ return b.fattoIl.localeCompare(a.fattoIl); }).slice(0, 40);
     else list = tdOrdina(tutte.filter(function(x){ return !x.fatto && (state.tdFiltro !== 'mie' || tdMia(x)); }));
     var body = list.length ? '<div class="td-list">' + list.map(function(x){ return tdItemHtml(x, false); }).join('') + '</div>'
-      : '<div class="empty-state">' + (state.tdFiltro === 'fatte' ? 'Ancora niente di completato.' : 'Niente da fare 🎉<br>Tocca + per aggiungere qualcosa.') + '</div>';
+      : '<div class="empty-state">' + (state.tdFiltro === 'fatte' ? 'Ancora niente di completato.' : prep ? 'Nessuna preparazione in lista 👨‍🍳<br>Tocca + per aggiungerne una (es. Ragù – 5 kg).' : 'Niente da fare 🎉<br>Tocca + per aggiungere qualcosa.') + '</div>';
     return '<div class="ev-feed">' + top + chips + body + '</div>';
   }
   function tdFiltro(k){ state.tdFiltro = k; render(); }
-  function tdOpen(){
+  function tdOpen(prep){
     ensureLoaded('Utenti');
-    state.tdForm = { testo: '', per: '', entro: '', urgente: false };
+    if (prep === undefined) prep = state.tdModo === 'prep' && (state.screen === 'preparazioni' || state.screen === 'home');
+    state.tdForm = { testo: '', per: '', entro: '', urgente: false, prep: !!prep };
     state.activeModal = 'td_form';
     render();
   }
@@ -3639,7 +3651,7 @@
     state.busy = true;
     render();
     apiPost({ sheet: 'Da_Fare', data: { Testo: testo, Per: f.per || '', Entro: f.entro || '', Urgente: f.urgente ? 'si' : '',
-      'Creato da': state.user.nome, 'Creato il': todayStr() + ' ' + nowTime(), Fatto: '' } }).then(function(res){
+      'Creato da': state.user.nome, 'Creato il': todayStr() + ' ' + nowTime(), Fatto: '', Reparto: f.prep ? 'cucina' : '' } }).then(function(res){
       state.busy = false;
       if (!res || res.error) { if (!(res && res.auth)) alert((res && res.error) || 'Errore'); render(); return; }
       state.activeModal = null;
@@ -3671,18 +3683,18 @@
   function renderTdModal(){
     if (state.busy) return '<div class="overlay"><div class="sheet"><div class="center-loading">Salvataggio in corso…</div></div></div>';
     var f = state.tdForm;
-    var ppl = (state.cache.Utenti || []).filter(function(u){ return String(val(u,'nome')||'').trim() && tipoOf(u) === 'fisso'; })
+    var ppl = (state.cache.Utenti || []).filter(function(u){ return String(val(u,'nome')||'').trim() && tipoOf(u) === 'fisso' && (!f.prep || repartoOf(u) === 'cucina'); })
       .map(function(u){ return String(val(u,'nome')).trim(); });
     state.tdPeople = ppl;
     var perChips = '<button class="chip-select ' + (!f.per ? 'chip-select-active' : '') + '" onclick="App.tdPer(-1)">Tutti</button>' +
       ppl.map(function(n, i){ return '<button class="chip-select ' + (f.per === n ? 'chip-select-active' : '') + '" onclick="App.tdPer(' + i + ')">' + esc(n) + '</button>'; }).join('');
     return '<div class="overlay" onclick="App.closeModal()"><div class="sheet" onclick="event.stopPropagation()">' +
-      '<div class="sheet-header"><div class="sheet-title">Nuova cosa da fare</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' +
-      '<div class="field"><div class="field-label">Cosa c\'è da fare</div><textarea oninput="App.tdField(\'testo\', this.value)" placeholder="Es. Ordinare i limoni per il bar piscina">' + esc(f.testo) + '</textarea></div>' +
+      '<div class="sheet-header"><div class="sheet-title">' + (f.prep ? 'Nuova preparazione' : 'Nuova cosa da fare') + '</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' +
+      '<div class="field"><div class="field-label">' + (f.prep ? 'Cosa preparare (e quanto)' : 'Cosa c\'è da fare') + '</div><textarea oninput="App.tdField(\'testo\', this.value)" placeholder="' + (f.prep ? 'Es. Ragù – 5 kg' : 'Es. Ordinare i limoni per il bar piscina') + '">' + esc(f.testo) + '</textarea></div>' +
       '<div class="field-label">Per chi</div><div class="chips-wrap">' + perChips + '</div>' +
       '<div class="field"><div class="field-label">Entro quando (facoltativo)</div><input type="date" value="' + esc(f.entro) + '" onchange="App.tdField(\'entro\', this.value)"/></div>' +
       '<label class="as-toggle"><input type="checkbox"' + (f.urgente ? ' checked' : '') + ' onchange="App.tdUrgente(this.checked)"/>🔴 Urgente</label>' +
-      '<div class="as-item-sub" style="margin:6px 0 4px;">' + (f.per ? f.per + ' riceverà una notifica.' : (f.urgente ? 'Tutto lo staff riceverà una notifica.' : 'Comparirà nella lista di tutti.')) + '</div>' +
+      '<div class="as-item-sub" style="margin:6px 0 4px;">' + (f.per ? f.per + ' riceverà una notifica.' : (f.urgente ? (f.prep ? 'La cucina riceverà una notifica.' : 'Tutto lo staff riceverà una notifica.') : (f.prep ? 'Comparirà nelle preparazioni della cucina.' : 'Comparirà nella lista di tutti.'))) + '</div>' +
       '<button class="btn-submit" onclick="App.tdSalva()">Aggiungi</button></div></div>';
   }
 
@@ -4007,7 +4019,8 @@
     if (screen === 'home') return 'home';
     if (screen === 'planner' || screen === 'turni') return 'turni';
     if (screen === 'bacheca' || screen === 'eventi' || screen === 'news') return 'news';
-    if (screen === 'todo') return 'todo';
+    if (screen === 'todo' || screen === 'preparazioni') return 'todo';
+    if (screen === 'scorte' && soloCucina()) return 'scorte';
     return 'altro';
   }
   function soloCucina(){ return mioReparto() === 'cucina'; }
@@ -4016,8 +4029,10 @@
     var v = [];
     v.push({ k:'piatti', i:'piatto', l:'Piatti e allergeni' }, { k:'assenze', i:'ombrellone', l:'Ferie e permessi' });
     if (!cuc) v.push({ k:'vendita', i:'calice', l:'Vendita e prodotto' });
-    v.push({ k:'scorte', i:'scatola', l: cuc ? 'Ordini da fare' : 'Scorte' },
-      { k:'manutenzione', i:'chiave_inglese', l:'Manutenzione' }, { k:'documenti', i:'documento', l:'Documenti' });
+    if (cuc) v.unshift({ k:'news', i:'notizie', l:'Cosa succede' });
+    else v.push({ k:'scorte', i:'scatola', l:'Scorte' });
+    if (!cuc && vedePrep()) v.push({ k:'preparazioni', i:'checklist', l:'Preparazioni cucina' });
+    v.push({ k:'manutenzione', i:'chiave_inglese', l:'Manutenzione' }, { k:'documenti', i:'documento', l:'Documenti' });
     if (man) v.push({ k:'report', i:'orologio', l:'Report ore' });
     if (isGestoreRiposi()) v.push({ k:'riposicucina', i:'calendario', l:'Riposi cucina' });
     return v;
@@ -4028,8 +4043,8 @@
     var tabs = [
       { k:'home', i:'home', l:'Home', go:'home' },
       { k:'turni', i:'calendario', l: (!gest && cucinaInRotazione(state.user.nome)) ? 'Calendario' : 'Turni', go: turniDest, dot: moduleUnseen(turniDest) },
-      { k:'todo', i:'checklist', l:'Da fare', go:'todo', dot: moduleUnseen('todo') },
-      { k:'news', i:'notizie', l:'Cosa succede', go:'news', dot: moduleUnseen('news') },
+      soloCucina() ? { k:'todo', i:'checklist', l:'Preparazioni', go:'preparazioni' } : { k:'todo', i:'checklist', l:'Da fare', go:'todo', dot: moduleUnseen('todo') },
+      soloCucina() ? { k:'scorte', i:'scatola', l:'Ordini', go:'scorte', dot: moduleUnseen('scorte') } : { k:'news', i:'notizie', l:'Cosa succede', go:'news', dot: moduleUnseen('news') },
       { k:'altro', i:'menu', l:'Altro', go: null, dot: altroVoci().some(function(x){ return moduleUnseen(x.k); }) }
     ];
     var act = state.activeModal === 'menu_altro' ? 'altro' : tabKeyFor(state.screen);
@@ -4286,7 +4301,7 @@
     if (dc) { ensureLoaded(dc.sheet); return hasUnseen(dc.sheet, dc.urgentOnly); }
     return false;
   }
-  var ICONA_SEZIONE = { riposicucina:'calendario', home:'home', planner:'griglia', turni:'calendario', assenze:'ombrellone', report:'orologio', todo:'checklist', checklist:'checklist',
+  var ICONA_SEZIONE = { preparazioni:'checklist', riposicucina:'calendario', home:'home', planner:'griglia', turni:'calendario', assenze:'ombrellone', report:'orologio', todo:'checklist', checklist:'checklist',
     bacheca:'megafono', news:'notizie', piatti:'piatto', eventi:'stella', vendita:'calice', scorte:'scatola', manutenzione:'chiave_inglese', documenti:'documento', cruscotto:'grafico' };
   function renderSidebar(){
     var items = [{ k:'home', l:'Home' }];
@@ -4299,6 +4314,7 @@
       if (m.key === 'news') items.push({ k:'piatti', l:'Piatti e allergeni' });
     });
     if (isGestoreRiposi()) items.push({ k:'riposicucina', l:'Riposi cucina' });
+    if (vedePrep() && !soloCucina()) items.push({ k:'preparazioni', l:'Preparazioni cucina' });
     items.forEach(function(it){ it.i = icona(ICONA_SEZIONE[it.k] || 'documento'); });
     var role = state.user.ruolo === 'titolare' ? 'Titolare' : state.user.ruolo === 'responsabile' ? 'Responsabile' : 'Dipendente';
     return '<nav class="side"><div class="side-brand">🎾 Virtus Staff</div><div class="side-user">' + esc(state.user.nome) + ' · ' + role + '</div>' +
@@ -4495,7 +4511,8 @@
       case 'report': return isManager(state.user) ? renderReport() : renderHome();
       case 'eventi': return renderEventi();
       case 'piatti': return renderPiatti();
-      case 'todo': return renderTodo();
+      case 'todo': return renderTodo(false);
+      case 'preparazioni': return renderTodo(true);
       default: return renderHome();
     }
   }
