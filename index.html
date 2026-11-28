@@ -204,6 +204,7 @@
   .pl-color-active{border-color:var(--text);}
   .btn-danger-soft{width:100%;background:oklch(0.95 0.03 30);color:oklch(0.45 0.16 30);border:none;border-radius:14px;padding:12px;font-weight:800;font-size:14px;margin-top:10px;}
   .pl-sub{font-size:13px;color:var(--text-muted);margin:-8px 0 16px;}
+  .pl-cuc-full,.plm-cuc-full{min-height:8px;}
   .pl-rest{text-align:center;font-size:11px;color:var(--text-muted3);padding:10px 0;}
   .pl-tu{display:inline-block;background:var(--accent);color:#14121a;border-radius:100px;padding:0 7px;font-size:10px;font-weight:800;vertical-align:1px;}
   .pl-me td{background:oklch(0.97 0.02 235);}
@@ -1028,7 +1029,7 @@
   var DOT_SHEETS = { bacheca: { sheet: 'Bacheca', urgentOnly: true }, turni: { sheet: 'Turni', urgentOnly: false }, scorte: { sheet: 'Scorte', urgentOnly: false }, manutenzione: { sheet: 'Manutenzione', urgentOnly: false } };
   function renderHome(){
     Object.keys(DOT_SHEETS).forEach(function(k){ ensureLoaded(DOT_SHEETS[k].sheet); });
-    var mods = MODULES.filter(function(m){ return !(m.key === 'turni' && canManageTurni(state.user)); });
+    var mods = MODULES.filter(function(m){ return !(m.key === 'turni' && canManageTurni(state.user)) && !(m.key === 'vendita' && soloCucina()); });
     var tiles = mods.map(function(m){
       var unseen = false;
       if (m.key === 'assenze') {
@@ -1425,7 +1426,7 @@
     var repChips = (isTitolare(state.user) || mioReparto() === 'entrambi') ? '<div class="chip-row">' + ['sala','cucina'].map(function(r){
       return '<button class="chip ' + (scRep() === r ? 'chip-active' : '') + '" onclick="App.scSetRep(\'' + r + '\')">Lista ' + repLabel(r).toLowerCase() + '</button>';
     }).join('') + '</div>' : '<div class="screen-sub" style="margin-top:6px;">Lista della spesa: ' + repLabel(scRep()).toLowerCase() + '</div>';
-    return '<div>' + renderTopBarWithAction('Scorte', addBtn) + repChips + '<div class="chip-row">' + chips + '</div>' + body + '</div>';
+    return '<div>' + renderTopBarWithAction(soloCucina() ? 'Ordini da fare' : 'Scorte', addBtn) + repChips + '<div class="chip-row">' + chips + '</div>' + body + '</div>';
   }
 
   function resolveIssue(sheetName, id){
@@ -2450,14 +2451,20 @@
     return '<div class="overlay" onclick="App.closeModal()"><div class="sheet" onclick="event.stopPropagation()">' +
       '<div class="sheet-header"><div class="sheet-title">' + (titolo || 'Riposi cucina') + '</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' + body + '</div></div>';
   }
-  var CUC_COL = { bg: 'oklch(0.95 0.05 60)', bd: 'oklch(0.82 0.09 60)', fg: 'oklch(0.42 0.11 55)' };
+  var CUC_RIP = { bg: '#e4e8f0', bd: '#aeb7c9', fg: '#36405a' };   // riposo
+  var CUC_META = { bg: '#fde6d4', bd: '#f3b183', fg: '#7a3a0c' };  // solo pranzo o solo cena
+  function cucinaCorto(g){ return g.label === 'Solo pranzo' ? 'Pranzo' : g.label === 'Solo cena' ? 'Cena' : g.label; }
+  function cucinaStile(col){ return 'background:' + col.bg + ';border-color:' + col.bd + ';color:' + col.fg + ';'; }
   function cucinaBadge(nome, ds, cls){
     var g = cucinaGiorno(nome, ds), m = cls === 'plm';
     if (!g || g.tipo === 'assenza') return '';
-    if (g.tipo === 'riposo') return m ? '<div class="plm-ferie" style="background:transparent;border:1px dashed rgba(20,15,40,0.15);color:var(--text-muted3);font-weight:600;">Riposo</div>' : '<div class="pl-rest">Riposo</div>';
-    var pre = m ? 'plm-shift' : 'pl-shift';
-    return '<div class="' + pre + '" style="background:' + CUC_COL.bg + ';border-color:' + CUC_COL.bd + ';color:' + CUC_COL.fg + ';">' +
-      '<div class="' + pre + '-time">' + g.label + '</div><div class="' + pre + '-name">Cucina</div></div>';
+    if (g.tipo === 'lavoro' && g.label === 'Pranzo e cena') return '<div class="' + (m ? 'plm' : 'pl') + '-cuc-full"></div>'; // giornata piena: niente scritta
+    var col = g.tipo === 'riposo' ? CUC_RIP : CUC_META, pre = m ? 'plm-shift' : 'pl-shift';
+    return '<div class="' + pre + '" style="' + cucinaStile(col) + '"><div class="' + pre + '-time">' + cucinaCorto(g) + '</div></div>';
+  }
+  function cucinaLegenda(){
+    return '<div class="as-legend"><span><i style="background:var(--card);border-color:rgba(20,15,40,0.15);"></i>Pranzo e cena</span>' +
+      '<span><i style="' + cucinaStile(CUC_RIP) + '"></i>Riposo</span><span><i style="' + cucinaStile(CUC_META) + '"></i>Solo pranzo o solo cena</span></div>';
   }
   // Pagina "Calendario" per lo staff di cucina
   function renderCucinaCalendario(){
@@ -2729,13 +2736,15 @@
         label = '<div class="asm-e">' + asEmoji(a.tipo) + '</div><div class="asm-t">' + esc(a.tipo) + '</div>';
       } else {
         var cg = cucinaGiorno(nome, ds);
-        if (cg && cg.tipo === 'riposo') label = '<div class="asm-t" style="color:var(--text-muted3);">Riposo</div>';
-        else if (cg) { style = ' style="background:' + CUC_COL.bg + ';border-color:' + CUC_COL.bd + ';color:' + CUC_COL.fg + ';"'; label = '<div class="asm-t">' + (cg.label === 'Solo pranzo' ? 'Pranzo' : 'Pranzo e cena') + '</div>'; }
+        if (cg && (cg.tipo === 'riposo' || cg.label !== 'Pranzo e cena')) {
+          style = ' style="' + cucinaStile(cg.tipo === 'riposo' ? CUC_RIP : CUC_META) + '"';
+          label = '<div class="asm-t">' + cucinaCorto(cg) + '</div>';
+        }
       }
       var click = a ? 'App.asApriDettaglio(\'' + esc(a.id) + '\')' : 'App.asOpenRichiesta(-1,\'' + ds + '\',false)';
       cells += '<button class="' + cls + '"' + style + ' onclick="' + click + '"><div class="asm-n">' + d + '</div>' + label + '</button>';
     }
-    return '<div class="asm-grid">' + cells + '</div>' +
+    return '<div class="asm-grid">' + cells + '</div>' + (cucinaInRotazione(nome) ? cucinaLegenda() : '') +
       (festList.length ? '<div class="asm-fest-list">🔴 Festivi: ' + festList.map(esc).join(' · ') + '</div>' : '') +
       '<div class="turni-hint">Tocca un giorno libero per fare una richiesta</div>';
   }
@@ -3360,7 +3369,7 @@
         var col = plColor(s.modello, s.oi);
         return '<div class="dash-shift" style="background:' + col.bg + ';border-color:' + col.bd + ';color:' + col.fg + ';"><b>' + hourLabel(s.oi) + ' – ' + hourLabel(s.of) + '</b>' + (s.modello ? '<span>' + esc(s.modello) + '</span>' : '') + '</div>';
       }).join('');
-      else if (!a && cucinaInRotazione(me)) { var cg = cucinaGiorno(me, ds); body = cg.tipo === 'riposo' ? '<div class="dash-rest">Riposo</div>' : '<div class="dash-shift" style="background:' + CUC_COL.bg + ';border-color:' + CUC_COL.bd + ';color:' + CUC_COL.fg + ';"><b>' + cg.label + '</b><span>Cucina</span></div>'; }
+      else if (!a && cucinaInRotazione(me)) { var cg = cucinaGiorno(me, ds); body = cg.label === 'Pranzo e cena' ? '<div class="dash-shift" style="border-color:rgba(20,15,40,0.12);"><b>Pranzo e cena</b></div>' : '<div class="dash-shift" style="' + cucinaStile(cg.tipo === 'riposo' ? CUC_RIP : CUC_META) + '"><b>' + cg.label + '</b></div>'; }
       else if (a) { var ac = asColore(a.tipo); body = '<div class="dash-shift" style="background:' + ac.bg + ';border-color:' + ac.bd + ';color:' + ac.fg + ';"><b>' + esc(a.tipo) + '</b></div>'; }
       else body = '<div class="dash-rest">Riposo</div>';
       var lbl = i === 0 ? 'Oggi' : i === 1 ? 'Domani' : GIORNI_LABELS[(dt.getDay()+6)%7] + ' ' + dt.getDate();
@@ -3404,7 +3413,7 @@
     var html = '';
     if (ora.length) html += '<div class="dash-group">In turno adesso</div>' + ora.map(function(x){ return riga(x, true); }).join('');
     if (dopo.length) html += '<div class="dash-group">Più tardi</div>' + dopo.map(function(x){ return riga(x, false); }).join('');
-    if (!ora.length && !dopo.length) html += '<div class="dash-empty">' + (list.length ? 'I turni di oggi sono finiti.' : 'Nessun turno oggi.') + '</div>';
+    if (!ora.length && !dopo.length && !soloCucina()) html += '<div class="dash-empty">' + (list.length ? 'I turni di oggi sono finiti.' : 'Nessun turno oggi.') + '</div>';
     if ((isManager(state.user) || canManageTurni(state.user)) && c.Assenze) {
       var ass = asRows().filter(function(a){ return a.stato === 'approvata' && a.dal <= ds && a.al >= ds; });
       if (ass.length) html += '<div class="dash-group">Assenti oggi</div>' + ass.map(function(a){
@@ -3906,10 +3915,13 @@
     if (screen === 'todo') return 'todo';
     return 'altro';
   }
+  function soloCucina(){ return mioReparto() === 'cucina'; }
   function altroVoci(){
-    var man = isManager(state.user), gest = canManageTurni(state.user);
+    var man = isManager(state.user), gest = canManageTurni(state.user), cuc = soloCucina();
     var v = [];
-    v.push({ k:'piatti', i:'piatto', l:'Piatti e allergeni' }, { k:'assenze', i:'ombrellone', l:'Ferie e permessi' }, { k:'vendita', i:'calice', l:'Vendita e prodotto' }, { k:'scorte', i:'scatola', l:'Scorte' },
+    v.push({ k:'piatti', i:'piatto', l:'Piatti e allergeni' }, { k:'assenze', i:'ombrellone', l:'Ferie e permessi' });
+    if (!cuc) v.push({ k:'vendita', i:'calice', l:'Vendita e prodotto' });
+    v.push({ k:'scorte', i:'scatola', l: cuc ? 'Ordini da fare' : 'Scorte' },
       { k:'manutenzione', i:'chiave_inglese', l:'Manutenzione' }, { k:'documenti', i:'documento', l:'Documenti' });
     if (man) v.push({ k:'report', i:'orologio', l:'Report ore' });
     if (isGestoreRiposi()) v.push({ k:'riposicucina', i:'calendario', l:'Riposi cucina' });
@@ -4186,7 +4198,8 @@
     if (canManageTurni(state.user)) items.push({ k:'planner', l:'Pianificatore turni' });
     MODULES.forEach(function(m){
       if (m.key === 'turni' && canManageTurni(state.user)) return; // per chi gestisce c'è il Pianificatore
-      items.push({ k: m.key, l: m.label });
+      if (m.key === 'vendita' && soloCucina()) return;
+      items.push({ k: m.key, l: m.key === 'scorte' && soloCucina() ? 'Ordini da fare' : m.label });
       if (m.key === 'assenze' && isManager(state.user)) items.push({ k:'report', l:'Report ore' });
       if (m.key === 'news') items.push({ k:'piatti', l:'Piatti e allergeni' });
     });
