@@ -42,7 +42,7 @@ var SCHEMA = {
   Checklist_Log:      ['ID', 'Data', 'Dipendente', 'Locale', 'Fase', 'Attività', 'Ora'],
   Bacheca:            ['ID', 'Data', 'Autore', 'Messaggio', 'Priorità', 'Destinatario'],
   Vendita_Prodotto:   ['Categoria', 'Nome prodotto', 'Descrizione', 'Abbinamento', 'Prezzo'],
-  Scorte:             ['ID', 'Data', 'Segnalato da', 'Fornitore', 'Prodotto', 'Note', 'Stato', 'Risolto da', 'Reparto'],
+  Scorte:             ['ID', 'Data', 'Segnalato da', 'Fornitore', 'Prodotto', 'Quantità', 'Note', 'Stato', 'Risolto da', 'Risolto il', 'Reparto'],
   Catalogo_Fornitori: ['Fornitore', 'Prodotto', 'Reparto'],
   Riposi_Cucina:      ['ID', 'Settimana', 'Dipendente', 'Giorno', 'Modificato da', 'Modificato il'],
   Piatti:             ['ID', 'Nome', 'Categoria', 'Descrizione', 'Ingredienti', 'Porzione', 'Prezzo', 'Allergeni', 'Esaurito', 'Esaurito da', 'Esaurito il', 'Aggiornato da', 'Aggiornato il'],

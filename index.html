@@ -205,6 +205,15 @@
   .btn-danger-soft{width:100%;background:oklch(0.95 0.03 30);color:oklch(0.45 0.16 30);border:none;border-radius:14px;padding:12px;font-weight:800;font-size:14px;margin-top:10px;}
   .pl-sub{font-size:13px;color:var(--text-muted);margin:-8px 0 16px;}
   .pl-cuc-full,.plm-cuc-full{min-height:8px;}
+  .sc-check{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);border:none;border-radius:14px;padding:13px 14px;margin-top:8px;font-size:15px;color:inherit;}
+  .sc-box{flex:none;width:24px;height:24px;border-radius:8px;border:2px solid rgba(20,15,40,0.25);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:14px;}
+  .sc-check-on{opacity:0.55;}
+  .sc-check-on .sc-box{background:oklch(0.62 0.14 150);border-color:oklch(0.62 0.14 150);color:#fff;}
+  .sc-check-on .sc-txt{text-decoration:line-through;}
+  .sc-txt{flex:1;min-width:0;}
+  .sc-txt small{display:block;font-size:11.5px;color:var(--text-muted);margin-top:2px;text-decoration:none;}
+  .sc-wa{background:#25d366;color:#fff;border:none;border-radius:100px;padding:6px 12px;font-weight:800;font-size:12.5px;}
+  .sc-rapidi{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
   .pl-rest{text-align:center;font-size:11px;color:var(--text-muted3);padding:10px 0;}
   .pl-tu{display:inline-block;background:var(--accent);color:#14121a;border-radius:100px;padding:0 7px;font-size:10px;font-weight:800;vertical-align:1px;}
   .pl-me td{background:oklch(0.97 0.02 235);}
@@ -1391,7 +1400,7 @@
         if ((String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') !== rep) return false;
         var stato = String(val(r,'stato')||'').toLowerCase();
         var resolved = stato.indexOf('risolt') === 0;
-        if (f === 'aperte') return !resolved;
+        if (f === 'aperte') return !resolved || (scSpesa(val(r,'fornitore')) && String(val(r,'risolto il')||'').slice(0,10) === todayStr());
         if (f === 'risolte') return resolved;
         return true;
       });
@@ -1404,12 +1413,25 @@
           return fo.toLowerCase() === g.toLowerCase();
         });
         if (!itemsInGroup.length) return '';
+        // Metro: lista della spesa da spuntare voce per voce (chi è da Metro tocca e la voce si barra)
+        if (scSpesa(g)) {
+          var ord = itemsInGroup.slice().sort(function(a, b){ return scPreso(a) - scPreso(b); });
+          var daPrendere = ord.filter(function(r){ return !scPreso(r); }).length;
+          return '<div class="section-label">' + esc(g) + ' · lista della spesa' + (daPrendere ? ' (' + daPrendere + ')' : ' ✓') + '</div>' + ord.map(function(r){
+            var preso = scPreso(r), id = r[findKey(r, 'ID')];
+            return '<button class="sc-check' + (preso ? ' sc-check-on' : '') + '" onclick="App.scSpunta(\'' + esc(id) + '\')"><span class="sc-box">' + (preso ? '✓' : '') + '</span>' +
+              '<span class="sc-txt">' + esc(val(r,'prodotto')) + scQtaHtml(r) +
+              '<small>' + (preso ? 'Preso da ' + esc(val(r,'risolto da')) : 'chiesto da ' + esc(val(r,'segnalato da')) + (val(r,'note') ? ' · ' + esc(val(r,'note')) : '')) + '</small></span></button>';
+          }).join('');
+        }
+        var aperti = itemsInGroup.filter(function(r){ return String(val(r,'stato')||'').toLowerCase().indexOf('risolt') !== 0; });
+        var wa = scWhatsappOk(g) && aperti.length ? '<button class="sc-wa" onclick="App.scWhatsapp(\'' + esc(g) + '\')">Messaggio WhatsApp</button>' : '';
         var itemsHtml = itemsInGroup.map(function(r){
           var stato = String(val(r,'stato')||'').toLowerCase();
           var resolved = stato.indexOf('risolt') === 0;
           var idField = findKey(r, 'ID');
           var id = r[idField];
-          return '<div class="list-item"><div class="row-between"><div class="list-item-title">' + esc(val(r,'prodotto')) + '</div>' +
+          return '<div class="list-item"><div class="row-between"><div class="list-item-title">' + esc(val(r,'prodotto')) + scQtaHtml(r) + '</div>' +
             '<span class="badge badge-' + (resolved?'risolto':'aperto') + '">' + (resolved?'Ordinato':'Da ordinare') + '</span></div>' +
             '<div class="list-item-sub">segnalato da ' + esc(val(r,'segnalato da')) + ' · ' + esc(val(r,'data')) + '</div>' +
             (val(r,'note') ? '<div class="list-item-sub">' + esc(val(r,'note')) + '</div>' : '') +
@@ -1418,9 +1440,9 @@
                 '<div class="list-item-sub" style="color:var(--text-muted3);">Aggiungi la colonna ID nel foglio per poter aggiornare da qui.</div>')) +
             '</div>';
         }).join('');
-        return '<div class="section-label">' + esc(g) + '</div><div class="list">' + itemsHtml + '</div>';
+        return '<div class="row-between" style="align-items:center;"><div class="section-label">' + esc(g) + '</div>' + wa + '</div><div class="list">' + itemsHtml + '</div>';
       }).join('');
-      body = sectionsHtml || '<div class="empty-state">Nessuna segnalazione.</div>';
+      body = (f === 'aperte' ? scRapidiHtml(rows) : '') + (sectionsHtml || '<div class="empty-state">Nessuna segnalazione.</div>');
     }
     var addBtn = '<button class="btn-round" onclick="App.openModal(\'scorta\')">+</button>';
     var repChips = (isTitolare(state.user) || mioReparto() === 'entrambi') ? '<div class="chip-row">' + ['sala','cucina'].map(function(r){
@@ -1428,6 +1450,78 @@
     }).join('') + '</div>' : '<div class="screen-sub" style="margin-top:6px;">Lista della spesa: ' + repLabel(scRep()).toLowerCase() + '</div>';
     return '<div>' + renderTopBarWithAction(soloCucina() ? 'Ordini da fare' : 'Scorte', addBtn) + repChips + '<div class="chip-row">' + chips + '</div>' + body + '</div>';
   }
+
+  // Fornitori con la lista da spuntare (spesa fatta di persona) e fornitori a cui si scrive su WhatsApp
+  var SC_SPESA = ['metro'], SC_WHATSAPP = ['fruttarolo'];
+  function scSpesa(fo){ return SC_SPESA.indexOf(String(fo||'').trim().toLowerCase()) !== -1; }
+  function scWhatsappOk(fo){ return SC_WHATSAPP.indexOf(String(fo||'').trim().toLowerCase()) !== -1; }
+  function scPreso(r){ return String(val(r,'stato')||'').toLowerCase().indexOf('risolt') === 0 ? 1 : 0; }
+  function scQtaHtml(r){ var q = String(val(r,'quantità')||val(r,'quantita')||'').trim(); return q ? ' <span style="font-weight:800;color:var(--accent-dark, #0a7ab8);">· ' + esc(q) + '</span>' : ''; }
+  function scRiga(id){ return (state.cache.Scorte || []).find(function(r){ return String(r[findKey(r, 'ID')]) === String(id); }); }
+  function scImposta(r, k, v){ var key = findKey(r, k); r[key || k] = v; }
+  // Spunta/togli spunta subito sullo schermo, poi salva (veloce anche con poco campo da Metro)
+  function scSpunta(id){
+    var r = scRiga(id); if (!r) return;
+    var preso = !scPreso(r);
+    var data = preso ? { Stato: 'risolto', 'Risolto da': state.user.nome, 'Risolto il': todayStr() + ' ' + nowTime() } : { Stato: 'da ordinare', 'Risolto da': '', 'Risolto il': '' };
+    var prima = {}; Object.keys(data).forEach(function(k){ prima[k] = val(r, k.toLowerCase()) || ''; scImposta(r, k, data[k]); });
+    render();
+    apiPost({ sheet: 'Scorte', action: 'update', id: id, data: data }).then(function(res){
+      if (res && res.error) { Object.keys(prima).forEach(function(k){ scImposta(r, k, prima[k]); }); render(); if (!res.auth) alert(res.error); }
+    });
+  }
+  // Messaggio pronto per il fornitore: si apre WhatsApp, si sceglie il contatto e si invia
+  function scWhatsapp(fo){
+    var rep = scRep();
+    var aperti = (state.cache.Scorte || []).filter(function(r){
+      return String(val(r,'fornitore')||'').trim().toLowerCase() === String(fo).toLowerCase() && !scPreso(r) &&
+        (String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') === rep;
+    });
+    if (!aperti.length) return;
+    var testo = 'Buongiorno! Ordine per la Virtus Tennis:\n' + aperti.map(function(r){
+      var q = String(val(r,'quantità')||val(r,'quantita')||'').trim();
+      return '• ' + String(val(r,'prodotto')).trim() + (q ? ': ' + q : '');
+    }).join('\n') + '\nGrazie!';
+    window.open('https://wa.me/?text=' + encodeURIComponent(testo), '_blank');
+    setTimeout(function(){
+      if (!confirm('Hai inviato il messaggio? Segno i ' + aperti.length + ' prodotti come ordinati.')) return;
+      var chain = Promise.resolve();
+      aperti.forEach(function(r){
+        chain = chain.then(function(){ return apiPost({ sheet: 'Scorte', action: 'update', id: r[findKey(r, 'ID')], data: { Stato: 'risolto', 'Risolto da': state.user.nome, 'Risolto il': todayStr() + ' ' + nowTime() } }); });
+      });
+      chain.then(function(){ reload('Scorte'); });
+    }, 1200);
+  }
+  // Prodotti chiesti più spesso: un tocco e sono in lista
+  function scRapidiHtml(rows){
+    var rep = scRep(), conta = {}, aperti = {};
+    rows.forEach(function(r){
+      if ((String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala') !== rep) return;
+      var fo = String(val(r,'fornitore')||'').trim(), pr = String(val(r,'prodotto')||'').trim();
+      if (!pr) return;
+      var k = fo.toLowerCase() + '|' + pr.toLowerCase();
+      if (!conta[k]) conta[k] = { fo: fo, pr: pr, n: 0 };
+      conta[k].n++;
+      if (!scPreso(r)) aperti[k] = true;
+    });
+    var lista = Object.keys(conta).filter(function(k){ return !aperti[k]; }).map(function(k){ return conta[k]; })
+      .sort(function(a, b){ return b.n - a.n; }).slice(0, 10);
+    state.scRapidi = lista;
+    if (!lista.length) return '';
+    return '<div class="section-label">Aggiungi in un tocco</div><div class="sc-rapidi">' + lista.map(function(x, i){
+      return '<button class="chip" onclick="App.scRapido(' + i + ')">+ ' + esc(x.pr) + ' <span style="font-weight:600;opacity:0.6;">' + esc(x.fo) + '</span></button>';
+    }).join('') + '</div>';
+  }
+  function scRapido(i){
+    var x = (state.scRapidi || [])[i]; if (!x || state.busy) return;
+    var q = prompt('Quanti/quanto "' + x.pr + '"? (puoi lasciare vuoto)', '');
+    if (q === null) return;
+    state.busy = true; render();
+    apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: x.fo, Prodotto: x.pr, 'Quantità': q.trim(), Note: '', Stato: 'da ordinare', Reparto: scRep() } })
+      .then(function(res){ state.busy = false; if (res && res.error) { if (!res.auth) alert(res.error); render(); return; } reload('Scorte'); });
+  }
+  function scQta(p, v){ var f = state.form; if (!f) return; if (!f.qta) f.qta = {}; f.qta[p] = v; }
+  function scApriMetro(){ state.scRep = 'cucina'; state.filters.scorteFilter = 'aperte'; goto('scorte'); }
 
   function resolveIssue(sheetName, id){
     apiPost({ sheet: sheetName, action: 'update', id: id, data: { Stato: 'risolto', 'Risolto da': state.user.nome } })
@@ -3450,6 +3544,7 @@
       if (c.Richieste_Turno) { var nt = rtPending().length; if (nt) html += todo('matita', 'Richieste di turno', nt, 'App.goto(\'planner\');App.rtOpenLista()'); }
     }
     if (man) {
+      if (c.Scorte) { var nmet = c.Scorte.filter(function(r){ return scSpesa(val(r,'fornitore')) && !scPreso(r); }).length; if (nmet) html += todo('scatola', 'Lista Metro', nmet, 'App.scApriMetro()'); }
       if (c.Scorte) { var ns = c.Scorte.filter(function(r){ return String(val(r,'stato')||'').toLowerCase().indexOf('risolt') !== 0; }).length; if (ns) html += todo('scatola', 'Prodotti da ordinare', ns, 'App.goto(\'scorte\')'); }
       if (c.Manutenzione) { var nm = c.Manutenzione.filter(function(r){ return String(val(r,'stato')||'').toLowerCase().indexOf('risolt') !== 0; }).length; if (nm) html += todo('chiave_inglese', 'Guasti aperti', nm, 'App.goto(\'manutenzione\')'); }
     }
@@ -4533,7 +4628,7 @@
     var chain = Promise.resolve();
     daInviare.forEach(function(p){
       chain = chain.then(function(){
-        return apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: p, Note: '', Stato: 'da ordinare', Reparto: scRep() } });
+        return apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: p, 'Quantità': String((f.qta || {})[p] || '').trim(), Note: '', Stato: 'da ordinare', Reparto: scRep() } });
       });
     });
     chain.then(function(){
@@ -4789,6 +4884,10 @@
           var attivo = selezionati.indexOf(p) !== -1;
           return '<button class="chip-select ' + (attivo?'chip-select-active':'') + '" onclick="App.toggleCatalogoProdotto(\'' + esc(p).replace(/'/g,"\\'") + '\')">' + esc(p) + '</button>';
         }).join('') + '</div>' +
+        (selezionati.length ? '<div class="field-label" style="margin-top:12px;">Quantità (facoltativa)</div>' + selezionati.map(function(p){
+          return '<div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><span style="flex:1;font-weight:700;">' + esc(p) + '</span>' +
+            '<input style="width:140px;background:var(--input);border:1px solid rgba(20,15,40,0.1);border-radius:12px;padding:10px 12px;color:var(--text);font-size:14px;font-family:inherit;" placeholder="es. 3 casse" value="' + esc((f.qta || {})[p] || '') + '" oninput="App.scQta(\'' + esc(p).replace(/'/g,"\\'") + '\', this.value)"/></div>';
+        }).join('') : '') +
         (selezionati.length ? '<button class="btn-submit" style="margin-top:10px;" onclick="App.submitScorteMultipli()">Invia ' + selezionati.length + ' prodott' + (selezionati.length===1?'o':'i') + '</button>' : '')
         : '';
       body = '<div class="field-label">Fornitore</div><div class="chips-wrap">' + fornitoriAttivi().map(function(fo){
@@ -4797,6 +4896,7 @@
         catalogoHtml +
         '<div class="field-label" style="margin-top:16px;">Oppure scrivi un prodotto non in lista</div>' +
         '<div class="field"><div class="field-label">Prodotto</div><input value="' + esc(f.prodotto) + '" oninput="App.updateForm(\'prodotto\', this.value)" placeholder="Es. Prosecco"/></div>' +
+        '<div class="field"><div class="field-label">Quantità (facoltativa)</div><input value="' + esc(f.quantita || '') + '" oninput="App.updateForm(\'quantita\', this.value)" placeholder="Es. 3 casse, 5 kg"/></div>' +
         '<div class="field"><div class="field-label">Note (opzionale)</div><input value="' + esc(f.note) + '" oninput="App.updateForm(\'note\', this.value)"/></div>';
     } else if (type === 'guasto') {
       body = '<div class="field-label">Locale</div><div class="chips-wrap">' + LOCALI.map(function(l){
@@ -4814,7 +4914,7 @@
     }
 
     return '<div class="overlay" onclick="App.closeModal()"><div class="sheet" onclick="event.stopPropagation()">' +
-      '<div class="sheet-header"><div class="sheet-title">' + MODAL_TITLES[type] + '</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' +
+      '<div class="sheet-header"><div class="sheet-title">' + (type === 'scorta' && soloCucina() ? 'Aggiungi ordine' : MODAL_TITLES[type]) + '</div><button class="btn-close" onclick="App.closeModal()">&times;</button></div>' +
       body + '<button class="btn-submit" onclick="App.submitModal()">Salva</button>' +
     '</div></div>';
   }
@@ -4831,7 +4931,7 @@
     } else if (type === 'scorta') {
       if (!f.prodotto || !f.prodotto.trim()) { alert('Indica il prodotto'); return; }
       state.busy = true;
-      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: f.prodotto.trim(), Note: f.note || '', Stato: 'da ordinare', Reparto: scRep() } })
+      apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: f.fornitore, Prodotto: f.prodotto.trim(), 'Quantità': String(f.quantita || '').trim(), Note: f.note || '', Stato: 'da ordinare', Reparto: scRep() } })
         .then(function(){ state.busy = false; closeModal(); reload('Scorte'); });
     } else if (type === 'guasto') {
       if (!f.problema || !f.problema.trim()) { alert('Descrivi il problema'); return; }
@@ -4888,7 +4988,7 @@
     plToggleDup: plToggleDup, plDuplica: plDuplica, plSpostaA: plSpostaA,
     rpPersona: rpPersona, rpShiftMonth: rpShiftMonth, rpEsporta: rpEsporta,
     openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
-    asSetTab: asSetTab, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
+    asSetTab: asSetTab, scSpunta: scSpunta, scWhatsapp: scWhatsapp, scRapido: scRapido, scQta: scQta, scApriMetro: scApriMetro, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
     asFormField: asFormField, asFormTipo: asFormTipo, asFormPerson: asFormPerson, asFormOra: asFormOra, asInvia: asInvia,
     asDecidi: asDecidi, asAnnulla: asAnnulla, asCellClick: asCellClick, asEditSaldo: asEditSaldo,
     asTipoField: asTipoField, asTipoColore: asTipoColore, asAddTipo: asAddTipo, asDelTipo: asDelTipo,
