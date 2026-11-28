@@ -3561,6 +3561,12 @@
         (aperte.length ? aperte.slice(0, 5).map(function(x){ return tdItemHtml(x, true); }).join('') : '<div class="dash-empty">Niente in sospeso ✨</div>') +
         '<button class="dash-link" style="padding:8px 0 0;" onclick="App.tdOpen(' + (cucH ? 'true' : 'false') + ')">+ Aggiungi</button>' +
         (aperte.length > 5 ? ' <button class="dash-link" style="padding:8px 0 0;" onclick="App.goto(\'' + (cucH ? 'preparazioni' : 'todo') + '\')">Vedi tutte →</button>' : '');
+      if (!cucH && vedePrep()) {
+        var prepA = tdOrdina(tdLista(true).filter(function(x){ return !x.fatto; }));
+        html += '<div class="dash-group" style="margin-top:12px;">Preparazioni cucina' + (prepA.length ? ' (' + prepA.length + ')' : '') + '</div>' +
+          (prepA.length ? prepA.slice(0, 5).map(function(x){ return tdItemHtml(x, true); }).join('') : '<div class="dash-empty">Nessuna preparazione aperta.</div>') +
+          '<button class="dash-link" style="padding:8px 0 0;" onclick="App.tdVista(\'cucina\')">Apri la lista della cucina →</button>';
+      }
     }
     return html || '<div class="dash-empty">Tutto in ordine ✨</div>';
   }
@@ -3616,7 +3622,14 @@
     ensureLoaded('Impostazioni');
     state.tdModo = prep ? 'prep' : '';
     if (!state.tdFiltro) state.tdFiltro = 'aperte';
-    var top = renderTopBarWithAction(prep ? 'Preparazioni' : 'Cose da fare', '<button class="btn-round" onclick="App.tdOpen(' + (prep ? 'true' : '') + ')">+</button>');
+    var top = renderTopBarWithAction(prep ? (soloCucina() ? 'Preparazioni' : 'Preparazioni cucina') : 'Cose da fare', '<button class="btn-round" onclick="App.tdOpen(' + (prep ? 'true' : '') + ')">+</button>');
+    if (!soloCucina() && vedePrep()) {
+      var nCuc = state.cache.Da_Fare ? tdLista(true).filter(function(x){ return !x.fatto; }).length : 0;
+      top += '<div class="as-tabs">' + [['sala','Cose da fare'],['cucina','Cucina']].map(function(x){
+        return '<button class="chip ' + ((prep ? 'cucina' : 'sala') === x[0] ? 'chip-active' : '') + '" onclick="App.tdVista(\'' + x[0] + '\')">' + x[1] +
+          (x[0] === 'cucina' && nCuc ? '<span class="as-count">' + nCuc + '</span>' : '') + '</button>';
+      }).join('') + '</div>';
+    }
     if (!state.cache.Da_Fare) return '<div>' + top + '<div class="center-loading">Carico…</div></div>';
     setSeen('Da_Fare', rowsLatestTs(state.cache.Da_Fare, false));
     var tutte = tdLista(prep);
@@ -3632,6 +3645,7 @@
     return '<div class="ev-feed">' + top + chips + body + '</div>';
   }
   function tdFiltro(k){ state.tdFiltro = k; render(); }
+  function tdVista(v){ state.tdVista = v; state.screen = 'todo'; render(); }
   function tdOpen(prep){
     ensureLoaded('Utenti');
     if (prep === undefined) prep = state.tdModo === 'prep' && (state.screen === 'preparazioni' || state.screen === 'home');
@@ -4089,7 +4103,6 @@
     if (!cuc) v.push({ k:'vendita', i:'calice', l:'Vendita e prodotto' });
     v.unshift({ k:'news', i:'notizie', l:'Cosa succede' });
     v.push({ k:'siri', i:'microfono', l:'Collega Siri' });
-    if (!cuc && vedePrep()) v.push({ k:'preparazioni', i:'checklist', l:'Preparazioni cucina' });
     v.push({ k:'manutenzione', i:'chiave_inglese', l:'Manutenzione' }, { k:'documenti', i:'documento', l:'Documenti' });
     if (man) v.push({ k:'report', i:'orologio', l:'Report ore' });
     if (isGestoreRiposi()) v.push({ k:'riposicucina', i:'calendario', l:'Riposi cucina' });
@@ -4372,7 +4385,6 @@
       if (m.key === 'news') items.push({ k:'piatti', l:'Piatti e allergeni' });
     });
     if (isGestoreRiposi()) items.push({ k:'riposicucina', l:'Riposi cucina' });
-    if (vedePrep() && !soloCucina()) items.push({ k:'preparazioni', l:'Preparazioni cucina' });
     items.forEach(function(it){ it.i = icona(ICONA_SEZIONE[it.k] || 'documento'); });
     var role = state.user.ruolo === 'titolare' ? 'Titolare' : state.user.ruolo === 'responsabile' ? 'Responsabile' : 'Dipendente';
     return '<nav class="side"><div class="side-brand">🎾 Virtus Staff</div><div class="side-user">' + esc(state.user.nome) + ' · ' + role + '</div>' +
@@ -4569,8 +4581,8 @@
       case 'report': return isManager(state.user) ? renderReport() : renderHome();
       case 'eventi': return renderEventi();
       case 'piatti': return renderPiatti();
-      case 'todo': return renderTodo(false);
-      case 'preparazioni': return renderTodo(true);
+      case 'todo': return renderTodo(!soloCucina() && vedePrep() && state.tdVista === 'cucina');
+      case 'preparazioni': if (!soloCucina()) { state.tdVista = 'cucina'; state.screen = 'todo'; } return renderTodo(true);
       case 'siri': return renderSiri();
       default: return renderHome();
     }
@@ -5087,7 +5099,7 @@
     plDragStart: plDragStart, plDragOver: plDragOver, plDragLeave: plDragLeave, plDragEnd: plDragEnd, plDrop: plDrop, plDropAzione: plDropAzione,
     plToggleDup: plToggleDup, plDuplica: plDuplica, plSpostaA: plSpostaA,
     rpPersona: rpPersona, rpShiftMonth: rpShiftMonth, rpEsporta: rpEsporta,
-    openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
+    openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, tdVista: tdVista, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
     asSetTab: asSetTab, siriChiave: siriChiave, siriCopia: siriCopia, scSpunta: scSpunta, scWhatsapp: scWhatsapp, scRapido: scRapido, scQta: scQta, scApriMetro: scApriMetro, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
     asFormField: asFormField, asFormTipo: asFormTipo, asFormPerson: asFormPerson, asFormOra: asFormOra, asInvia: asInvia,
     asDecidi: asDecidi, asAnnulla: asAnnulla, asCellClick: asCellClick, asEditSaldo: asEditSaldo,
