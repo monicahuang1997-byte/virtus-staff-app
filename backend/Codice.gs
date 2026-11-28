@@ -127,6 +127,7 @@ function setup() {
 // ---------- LETTURA ----------
 function doGet(e) {
   var p = (e && e.parameter) || {};
+  if (p.azione === 'vocale') return ContentService.createTextOutput(vocaleDaSiri_(p)).setMimeType(ContentService.MimeType.TEXT);
   var nome = p.sheet;
   // Registro delle modifiche: l'app chiede "cosa è cambiato?" senza scaricare tutto
   if (nome === '_versioni') return json_(versioni_());
@@ -182,6 +183,8 @@ function doPost(e) {
     if (action === 'reazione') return json_(reazione_(body));
     if (action === 'foto_evento') return json_(fotoEvento_(body));
     if (action === 'riposi_regola') return json_(riposiRegola_(body));
+    if (action === 'chiave_vocale') return json_(chiaveVocale_(body));
+    if (action === 'vocale') { daSegnare = 'Da_Fare'; var io = userFromToken_(body.token); if (!io) return json_({ error: 'Esci e rientra con il tuo PIN.', auth: true }); return json_(aggiungiVocale_(io, body.testo)); }
 
     var nome = body.sheet;
     if (!nome || !SCHEMA[nome]) return json_({ error: 'Scheda non valida' });
@@ -447,6 +450,90 @@ function riposiRegola_(body) {
   var desc = Object.keys(giorni).map(function (n) { return n + ' ' + (giorni[n] === 'lun' ? 'lunedì' : 'martedì'); }).join(', ');
   avvisaRiposi_('🔄 Nuova regola riposi cucina', 'Dalla settimana del ' + fmtIt_(dal) + ': ' + desc + ', poi si alternano · da ' + me.nome, me, Object.keys(giorni));
   return { ok: true };
+}
+
+// ---------- COMANDI A VOCE (Siri e microfono dell'app) ----------
+// Chiave personale per Siri: "Nome.firma" (non scade; si annulla cambiando TOKEN_SECRET)
+function firmaVocale_(nome) { return sign_('voce|' + String(nome).trim().toLowerCase()).slice(0, 22); }
+function chiaveVocale_(body) {
+  var me = userFromToken_(body.token);
+  if (!me) return { error: 'Esci e rientra con il tuo PIN.', auth: true };
+  return { ok: true, chiave: encodeURIComponent(me.nome) + '.' + firmaVocale_(me.nome) };
+}
+function vocaleDaSiri_(p) {
+  var lock = LockService.getScriptLock();
+  try {
+    var ch = String(p.chiave || ''), i = ch.lastIndexOf('.');
+    var nome = decodeURIComponent(ch.slice(0, i));
+    if (i < 1 || firmaVocale_(nome) !== ch.slice(i + 1)) return 'Chiave non valida. Ricrea il comando dall\'app (Altro → Collega Siri).';
+    var me = getUser_(nome);
+    if (!me) return 'Utente non trovato.';
+    lock.waitLock(20000);
+    var r = aggiungiVocale_(me, p.testo);
+    segnaModifica_('Da_Fare');
+    return r.error || r.messaggio;
+  } catch (err) {
+    return 'Errore: ' + err.message;
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+// Capisce frasi come "ragù 5 kg per domani urgente per Hossain"
+function capisciVocale_(testo) {
+  var t = ' ' + String(testo || '').toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ') + ' ';
+  var out = { urgente: false, entro: '', per: '' };
+  if (/\burgente\b|\bsubito\b/.test(t)) { out.urgente = true; t = t.replace(/\b(è |e )?(urgente|subito)\b/g, ' '); }
+  // Data: oggi, stasera, domani, dopodomani, giorno della settimana
+  var oggi = Utilities.formatDate(new Date(), 'Europe/Rome', 'yyyy-MM-dd').split('-');
+  var base = new Date(Date.UTC(+oggi[0], +oggi[1] - 1, +oggi[2], 12));
+  function piu(n) { var d = new Date(base.getTime() + n * 864e5); return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd'); }
+  var GIORNI = { 'domenica': 0, 'lunedì': 1, 'lunedi': 1, 'martedì': 2, 'martedi': 2, 'mercoledì': 3, 'mercoledi': 3, 'giovedì': 4, 'giovedi': 4, 'venerdì': 5, 'venerdi': 5, 'sabato': 6 };
+  var reData = /\s(?:per |entro |da fare |di |a )?(?:il |la |lo )?(oggi|stasera|stamattina|dopodomani|domani|domenica|lunedì|lunedi|martedì|martedi|mercoledì|mercoledi|giovedì|giovedi|venerdì|venerdi|sabato)(?: mattina| sera| pomeriggio)?\s/;
+  var m = t.match(reData);
+  if (m) {
+    var w = m[1];
+    if (w === 'oggi' || w === 'stasera' || w === 'stamattina') out.entro = piu(0);
+    else if (w === 'domani') out.entro = piu(1);
+    else if (w === 'dopodomani') out.entro = piu(2);
+    else { var diff = (GIORNI[w] - base.getUTCDay() + 7) % 7; out.entro = piu(diff || 7); }
+    t = t.replace(m[0], ' ');
+  }
+  // Persona: "per Hossain", "a Giacomo"
+  readRows_('Utenti').forEach(function (u) {
+    var n = String(u.Nome || '').trim(); if (!n) return;
+    var re = new RegExp('\\s(?:per|a|ad)\\s' + n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s');
+    if (!out.per && re.test(t)) { out.per = n; t = t.replace(re, ' '); }
+  });
+  // Parole di comando all'inizio ("aggiungi nelle preparazioni da fare…")
+  var FILLER = ['ehi siri', 'hey siri', 'mi', 'puoi', 'aggiungimi', 'aggiungi', 'aggiungere', 'metti', 'mettere', 'segna', 'segnami', 'scrivi', 'ricordami di', 'ricordami',
+    "nell'app virtus", "nell'app", 'nella app', 'in app', 'virtus', 'alle preparazioni', 'nelle preparazioni', 'tra le preparazioni', 'preparazioni', 'preparazione', 'preparare', 'fare',
+    'nelle cose da fare', 'alle cose da fare', 'cose da fare', 'da fare', 'che', 'di', 'il', 'lo', 'la', "l'", 'i', 'gli', 'le', 'un', 'una', 'uno', 'del', 'della'];
+  var s = t.trim(), cambiato = true;
+  while (cambiato) {
+    cambiato = false;
+    for (var k = 0; k < FILLER.length; k++) {
+      var f = FILLER[k];
+      if (s === f) { s = ''; cambiato = true; break; }
+      if (s.indexOf(f + ' ') === 0 || (f.slice(-1) === "'" && s.indexOf(f) === 0)) { s = s.slice(f.length).trim(); cambiato = true; break; }
+    }
+  }
+  s = s.replace(/\s+(per|entro|da fare|e)$/g, '').replace(/\s{2,}/g, ' ').trim();
+  out.testo = s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+  return out;
+}
+function aggiungiVocale_(me, testo) {
+  var c = capisciVocale_(testo);
+  if (!c.testo) return { error: 'Non ho capito cosa aggiungere. Riprova, ad esempio: "ragù 5 kg per domani".' };
+  var cucina = me.reparto === 'cucina' || /preparazion/i.test(String(testo));
+  var data = { ID: Date.now() + '-' + Math.floor(Math.random() * 10000), Testo: c.testo, Per: c.per, Entro: c.entro, Urgente: c.urgente ? 'si' : '',
+    'Creato da': me.nome, 'Creato il': Utilities.formatDate(new Date(), 'Europe/Rome', 'yyyy-MM-dd HH:mm'), Fatto: '', Reparto: cucina ? 'cucina' : '' };
+  appendObj_(SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Da_Fare'), data);
+  notifyAfterAdd_('Da_Fare', data);
+  var dettagli = [];
+  if (c.entro) dettagli.push('per ' + giornoIt_(c.entro));
+  if (c.per) dettagli.push('a ' + c.per);
+  if (c.urgente) dettagli.push('urgente');
+  return { ok: true, messaggio: 'Aggiunto ' + (cucina ? 'alle preparazioni' : 'alle cose da fare') + ': ' + c.testo + (dettagli.length ? ' (' + dettagli.join(', ') + ')' : '') + '.' };
 }
 
 // ---------- FERIE E PERMESSI ----------
