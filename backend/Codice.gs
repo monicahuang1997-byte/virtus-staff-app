@@ -475,6 +475,7 @@ function vocaleDaSiri_(p) {
     var me = getUser_(nome);
     if (!me) return 'Utente non trovato.';
     lock.waitLock(20000);
+    if (!String(p.testo || '').trim()) return 'Non ho sentito niente. Controlla nel comando che nell\'azione Testo, dopo "testo=", ci sia la variabile blu "Testo con codifica URL".';
     var r = aggiungiVocale_(me, p.testo, p.tipo);
     if (r.scheda) segnaModifica_(r.scheda);
     return r.error || r.messaggio;
@@ -486,7 +487,7 @@ function vocaleDaSiri_(p) {
 }
 // Capisce frasi come "ragù 5 kg per domani urgente per Hossain"
 function capisciVocale_(testo) {
-  var t = ' ' + String(testo || '').toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ') + ' ';
+  var t = ' ' + String(testo || '').toLowerCase().replace(/[.!?]+$/, '').replace(/[,:;]/g, ' ').replace(/\s+/g, ' ') + ' ';
   var out = { urgente: false, entro: '', per: '' };
   if (/\burgente\b|\bsubito\b/.test(t)) { out.urgente = true; t = t.replace(/\b(è |e )?(urgente|subito)\b/g, ' '); }
   // Data: oggi, stasera, domani, dopodomani, giorno della settimana
@@ -549,7 +550,7 @@ var NUMERI_VOCE = { 'un': '1', 'uno': '1', 'una': '1', 'due': '2', 'tre': '3', '
   'undici': '11', 'dodici': '12', 'quindici': '15', 'venti': '20', 'trenta': '30', 'mezzo': '½', 'mezza': '½', 'qualche': 'qualche' };
 var UNITA_VOCE = 'kg|chili|chilo|kili|kilo|chilogrammi|grammi|gr|g|etti|etto|litri|litro|lt|l|casse|cassa|confezioni|confezione|pacchi|pacco|pacchetti|pacchetto|cartoni|cartone|latte|latta|bottiglie|bottiglia|pezzi|pezzo|scatole|scatola|vaschette|vaschetta|sacchi|sacco|buste|busta|forme|forma|mazzi|mazzo|cespi|cespo|barattoli|barattolo|vasetti|vasetto|rotoli|rotolo|fusti|fusto|cassette|cassetta|teglie|teglia|dozzine|dozzina';
 function capisciOrdineVocale_(testo, reparto) {
-  var t = ' ' + String(testo || '').toLowerCase().replace(/[.!?]+$/, '').replace(/,/g, ' ').replace(/\s+/g, ' ') + ' ';
+  var t = ' ' + String(testo || '').toLowerCase().replace(/[.!?]+$/, '').replace(/[,:;]/g, ' ').replace(/\s+/g, ' ') + ' ';
   var out = { fornitore: '', quantita: '', prodotto: '' };
   // Fornitore: quelli del reparto + quelli del catalogo
   var nomi = (reparto === 'sala' ? FORNITORI_VOCE.sala : reparto === 'cucina' ? FORNITORI_VOCE.cucina : FORNITORI_VOCE.cucina.concat(FORNITORI_VOCE.sala)).slice();

@@ -4027,6 +4027,7 @@
   function soloCucina(){ return mioReparto() === 'cucina'; }
   function renderSiri(){
     var url = state.siriChiave ? SCRIPT_URL + '?azione=vocale&chiave=' + state.siriChiave + '&testo=' : '';
+    var urlOrd = state.siriChiave ? SCRIPT_URL + '?azione=vocale&tipo=ordine&chiave=' + state.siriChiave + '&testo=' : '';
     var passi = [
       'Tocca <b>Copia indirizzo</b> qui sopra.',
       'Apri l\'app <b>Comandi</b> (Shortcuts) dell\'iPhone e tocca <b>+</b> in alto a destra.',
@@ -4039,10 +4040,11 @@
       'Tocca <b>Fine</b>. Prova: <i>"Ehi Siri, Preparazione"</i> → <i>"ragù 5 kg per domani"</i>.'
     ];
     var passiOrdine = [
-      'Nell\'app <b>Comandi</b> tieni premuto il comando <b>Preparazione</b> e scegli <b>Duplica</b>.',
-      'Apri la copia, tocca il nome in alto e chiamala <b>Ordine</b>.',
-      'Nell\'azione <b>Testo</b> tocca alla fine, dopo la variabile blu, e scrivi <b>&amp;tipo=ordine</b> (senza spazi).',
-      'Tocca <b>Fine</b>. Prova: <i>"Ehi Siri, Ordine"</i> → <i>"Metro pane da toast 6 confezioni"</i>.'
+      'Tocca <b>Copia indirizzo Ordine</b> qui sotto.',
+      'Nell\'app <b>Comandi</b> crea un nuovo comando (<b>+</b>) e chiamalo <b>Ordine Virtus</b>.',
+      'Aggiungi le stesse azioni del primo comando: <b>Detta testo</b>, <b>Codifica URL</b>, <b>Testo</b>, <b>Ottieni contenuti dell\'URL</b>, <b>Mostra risultato</b>.',
+      'Nell\'azione <b>Testo</b> incolla l\'indirizzo Ordine e subito dopo tocca la variabile blu <b>Testo con codifica URL</b>. Deve essere l\'ultima cosa nel riquadro.',
+      'Tocca <b>Fine</b>. Prova: <i>"Ehi Siri, Ordine Virtus"</i> → <i>"Metro pane da toast 6 confezioni"</i>.'
     ];
     var box = url ? '<div class="as-card"><div class="as-title">Il tuo indirizzo personale</div>' +
         '<div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;word-break:break-all;background:var(--input);border-radius:10px;padding:10px;margin-top:6px;">' + esc(url) + '</div>' +
@@ -4054,8 +4056,10 @@
       '<div class="as-card"><div class="as-title">Preparazioni e ordini a voce</div><div class="as-item-sub" style="font-size:13.5px;">Dici <i>"Ehi Siri, Preparazione"</i>, poi per esempio <i>"ragù 5 kg per domani"</i>, <i>"brodo per Hossain urgente"</i>. Capisce oggi, domani, i giorni della settimana, "urgente" e "per" + nome.</div></div>' +
       box + (url ? '<div class="section-label">Come creare il comando (una volta sola)</div><div class="as-card"><ol style="margin:0;padding-left:20px;line-height:1.55;font-size:14px;">' +
       passi.map(function(x){ return '<li style="margin-bottom:8px;">' + x + '</li>'; }).join('') + '</ol></div>' +
-      '<div class="section-label">Secondo comando: Ordine (30 secondi)</div><div class="as-card"><div class="as-item-sub" style="font-size:13.5px;margin-bottom:8px;">Per aggiungere agli ordini: fornitore, prodotto e quantità, es. <i>"Fruttarolo limoni 3 kg"</i>. Se il prodotto è già in lista aggiorna la quantità.</div><ol style="margin:0;padding-left:20px;line-height:1.55;font-size:14px;">' +
-      passiOrdine.map(function(x){ return '<li style="margin-bottom:8px;">' + x + '</li>'; }).join('') + '</ol></div>' : '') + '</div>';
+      '<div class="section-label">Secondo comando: Ordine Virtus</div><div class="as-card"><div class="as-item-sub" style="font-size:13.5px;margin-bottom:8px;">Per aggiungere agli ordini: fornitore, prodotto e quantità, es. <i>"Fruttarolo limoni 3 kg"</i>. Se il prodotto è già in lista aggiorna la quantità.</div><ol style="margin:0;padding-left:20px;line-height:1.55;font-size:14px;">' +
+      passiOrdine.map(function(x){ return '<li style="margin-bottom:8px;">' + x + '</li>'; }).join('') + '</ol>' +
+      '<div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;word-break:break-all;background:var(--input);border-radius:10px;padding:10px;margin-top:6px;">' + esc(urlOrd) + '</div>' +
+      '<button class="btn-submit" onclick="App.siriCopia(true)">' + (state.siriCopiatoOrd ? 'Copiato ✓' : 'Copia indirizzo Ordine') + '</button></div>' : '') + '</div>';
   }
   function siriChiave(){
     if (state.busy) return;
@@ -4067,9 +4071,9 @@
       render();
     });
   }
-  function siriCopia(){
-    var url = SCRIPT_URL + '?azione=vocale&chiave=' + state.siriChiave + '&testo=';
-    function fatto(){ state.siriCopiato = true; render(); }
+  function siriCopia(ordine){
+    var url = SCRIPT_URL + '?azione=vocale' + (ordine ? '&tipo=ordine' : '') + '&chiave=' + state.siriChiave + '&testo=';
+    function fatto(){ if (ordine) state.siriCopiatoOrd = true; else state.siriCopiato = true; render(); }
     try { navigator.clipboard.writeText(url).then(fatto, function(){ prompt('Copia questo indirizzo:', url); }); }
     catch (e) { prompt('Copia questo indirizzo:', url); }
   }
