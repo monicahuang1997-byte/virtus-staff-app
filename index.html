@@ -779,7 +779,7 @@
       });
     }).catch(function(){ controlloInCorso = false; });
   }
-  setInterval(controllaAggiornamenti, 30000);
+  setInterval(controllaAggiornamenti, 10000); // ogni 10 secondi, solo con l'app aperta sullo schermo
   document.addEventListener('visibilitychange', function(){ if (!document.hidden) controllaAggiornamenti(); });
   window.addEventListener('focus', controllaAggiornamenti);
 
