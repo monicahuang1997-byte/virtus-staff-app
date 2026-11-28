@@ -124,6 +124,8 @@ function setup() {
 function doGet(e) {
   var p = (e && e.parameter) || {};
   var nome = p.sheet;
+  // Registro delle modifiche: l'app chiede "cosa è cambiato?" senza scaricare tutto
+  if (nome === '_versioni') return json_(versioni_());
   if (!nome || !SCHEMA[nome]) return json_({ error: 'Scheda non valida' });
   var rows = readRows_(nome);
   if (nome === 'Assenze' || nome === 'Richieste_Turno') {
@@ -154,11 +156,14 @@ function doGet(e) {
 
 // ---------- SCRITTURA ----------
 function doPost(e) {
+  var daSegnare = null;
   var lock = LockService.getScriptLock();
   lock.waitLock(20000); // evita che due salvataggi contemporanei si pestino i piedi
   try {
     var body = JSON.parse(e.postData.contents);
     var action = body.action || 'add';
+    // Scheda che verrà modificata: la segno nel registro a fine salvataggio (blocco finally)
+    daSegnare = body.sheet || ({ reazione: 'Reazioni_Eventi', set_pin: 'Utenti' })[action] || null;
 
     if (action === 'login') return json_(login_(body));
     if (action === 'set_pin') return json_(setPin_(body));
@@ -223,8 +228,24 @@ function doPost(e) {
   } catch (err) {
     return json_({ error: 'Errore: ' + err.message });
   } finally {
+    if (daSegnare) { try { segnaModifica_(daSegnare); } catch (err) {} }
     lock.releaseLock();
   }
+}
+
+// ---------- REGISTRO DELLE MODIFICHE (per aggiornare l'app in tempo reale) ----------
+function versioni_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('VERSIONI') || '{}'); } catch (e) { return {}; }
+}
+function segnaModifica_(scheda) {
+  var props = PropertiesService.getScriptProperties();
+  var v = versioni_();
+  v[scheda] = Date.now();
+  props.setProperty('VERSIONI', JSON.stringify(v));
+}
+// Parte da solo quando qualcuno modifica il foglio a mano
+function onEdit(e) {
+  try { segnaModifica_(e.range.getSheet().getName()); } catch (err) {}
 }
 
 // ---------- ACCESSO (PIN e chiave di sessione) ----------

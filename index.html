@@ -743,12 +743,46 @@
   function ensureLoaded(sheet){
     if (state.cache[sheet] || state.loading[sheet]) return;
     state.loading[sheet] = true;
+    caricatoIl[sheet] = Date.now();
     apiGet(sheet).then(function(data){
       state.loading[sheet] = false;
       state.cache[sheet] = data || [];
       render();
     });
   }
+  // ---------- Aggiornamento automatico (vede subito le modifiche degli altri) ----------
+  var caricatoIl = {}, controlloInCorso = false, daRidisegnare = false;
+  // Ricarica una scheda "in silenzio": niente schermata Carico…, niente testo perso
+  function aggiornaSilenzioso(sheet){
+    var inizio = Date.now();
+    state.loading[sheet] = true;
+    apiGet(sheet).then(function(data){
+      state.loading[sheet] = false;
+      if (!data) return;
+      caricatoIl[sheet] = inizio;
+      state.cache[sheet] = data;
+      if (sheet === 'Utenti' && state.usersLoaded) state.users = data.filter(function(u){ return String(val(u,'nome')||'').trim() && tipoOf(u) === 'fisso'; });
+      if (state.activeModal || state.busy) { daRidisegnare = true; return; } // si aggiorna alla chiusura della finestra
+      render();
+    });
+  }
+  // Chiede allo script quali schede sono cambiate e ricarica solo quelle
+  function controllaAggiornamenti(){
+    if (controlloInCorso || !state.user || state.screen === 'login' || document.hidden) return;
+    controlloInCorso = true;
+    fetch(SCRIPT_URL + '?sheet=_versioni').then(function(r){ return r.json(); }).then(function(v){
+      controlloInCorso = false;
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return;
+      Object.keys(state.cache).forEach(function(sheet){
+        if (!state.cache[sheet] || state.loading[sheet]) return;
+        if (v[sheet] && v[sheet] > (caricatoIl[sheet] || 0)) aggiornaSilenzioso(sheet);
+      });
+    }).catch(function(){ controlloInCorso = false; });
+  }
+  setInterval(controllaAggiornamenti, 30000);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) controllaAggiornamenti(); });
+  window.addEventListener('focus', controllaAggiornamenti);
+
   function reload(sheet){
     state.cache[sheet] = null;
     ensureLoaded(sheet);
@@ -4062,7 +4096,7 @@
     state.activeModal = type;
     render();
   }
-  function closeModal(){ if (state.activeModal === 'popup_richieste') { chiudiPopupRichieste(); return; } state.activeModal = null; render(); }
+  function closeModal(){ daRidisegnare = false; if (state.activeModal === 'popup_richieste') { chiudiPopupRichieste(); return; } state.activeModal = null; render(); }
   function updateForm(field, value){ state.form[field] = value; }
   function selectFormChip(field, value){ state.form[field] = value; render(); }
 
