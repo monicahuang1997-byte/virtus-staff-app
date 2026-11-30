@@ -1426,9 +1426,10 @@
           var daPrendere = ord.filter(function(r){ return !scPreso(r); }).length;
           return '<div class="section-label">' + esc(g) + ' · lista della spesa' + (daPrendere ? ' (' + daPrendere + ')' : ' ✓') + '</div>' + ord.map(function(r){
             var preso = scPreso(r), id = r[findKey(r, 'ID')];
-            return '<button class="sc-check' + (preso ? ' sc-check-on' : '') + '" onclick="App.scSpunta(\'' + esc(id) + '\')"><span class="sc-box">' + (preso ? '✓' : '') + '</span>' +
+            return '<div style="display:flex;align-items:center;gap:8px;"><button class="sc-check' + (preso ? ' sc-check-on' : '') + '" onclick="App.scSpunta(\'' + esc(id) + '\')"><span class="sc-box">' + (preso ? '✓' : '') + '</span>' +
               '<span class="sc-txt">' + esc(val(r,'prodotto')) + scQtaHtml(r) +
-              '<small>' + (preso ? 'Preso da ' + esc(val(r,'risolto da')) : 'chiesto da ' + esc(val(r,'segnalato da')) + (val(r,'note') ? ' · ' + esc(val(r,'note')) : '')) + '</small></span></button>';
+              '<small>' + (preso ? 'Preso da ' + esc(val(r,'risolto da')) : 'chiesto da ' + esc(val(r,'segnalato da')) + (val(r,'note') ? ' · ' + esc(val(r,'note')) : '')) + '</small></span></button>' +
+              '<button class="as-x" style="margin-top:8px;" title="Elimina" onclick="App.scElimina(\'' + esc(id) + '\')">&times;</button></div>';
           }).join('');
         }
         var aperti = itemsInGroup.filter(function(r){ return String(val(r,'stato')||'').toLowerCase().indexOf('risolt') !== 0; });
@@ -1439,7 +1440,8 @@
           var idField = findKey(r, 'ID');
           var id = r[idField];
           return '<div class="list-item"><div class="row-between"><div class="list-item-title">' + esc(val(r,'prodotto')) + scQtaHtml(r) + '</div>' +
-            '<span class="badge badge-' + (resolved?'risolto':'aperto') + '">' + (resolved?'Ordinato':'Da ordinare') + '</span></div>' +
+            '<span style="display:flex;align-items:center;gap:8px;"><span class="badge badge-' + (resolved?'risolto':'aperto') + '">' + (resolved?'Ordinato':'Da ordinare') + '</span>' +
+            (id ? '<button class="as-x" title="Elimina" onclick="App.scElimina(\'' + esc(id) + '\')">&times;</button>' : '') + '</span></div>' +
             '<div class="list-item-sub">segnalato da ' + esc(val(r,'segnalato da')) + ' · ' + esc(val(r,'data')) + '</div>' +
             (val(r,'note') ? '<div class="list-item-sub">' + esc(val(r,'note')) + '</div>' : '') +
             (resolved ? '<div class="list-item-sub">Ordinato da ' + esc(val(r,'risolto da')) + '</div>' :
@@ -1524,6 +1526,16 @@
     state.busy = true; render();
     apiPost({ sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: x.fo, Prodotto: x.pr, 'Quantità': q.trim(), Note: '', Stato: 'da ordinare', Reparto: scRepDi(x.fo) } })
       .then(function(res){ state.busy = false; if (res && res.error) { if (!res.auth) alert(res.error); render(); return; } reload('Scorte'); });
+  }
+  // Cancella un prodotto dagli ordini (tutti possono): sparisce subito, poi si salva
+  function scElimina(id){
+    var r = scRiga(id); if (!r) return;
+    if (!confirm('Eliminare "' + String(val(r,'prodotto')||'').trim() + '" dagli ordini?')) return;
+    state.cache.Scorte = (state.cache.Scorte || []).filter(function(x){ return x !== r; });
+    render();
+    apiPost({ sheet: 'Scorte', action: 'delete', id: id }).then(function(res){
+      if (!res || res.error) { if (!(res && res.auth)) alert((res && res.error) || 'Non sono riuscito a eliminare, riprova.'); reload('Scorte'); }
+    });
   }
   function scQta(p, v){ var f = state.form; if (!f) return; if (!f.qta) f.qta = {}; f.qta[p] = v; }
   function scApriMetro(){ state.scRep = 'cucina'; state.filters.scorteFilter = 'aperte'; goto('scorte'); }
@@ -5100,7 +5112,7 @@
     plToggleDup: plToggleDup, plDuplica: plDuplica, plSpostaA: plSpostaA,
     rpPersona: rpPersona, rpShiftMonth: rpShiftMonth, rpEsporta: rpEsporta,
     openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, tdVista: tdVista, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
-    asSetTab: asSetTab, siriChiave: siriChiave, siriCopia: siriCopia, scSpunta: scSpunta, scWhatsapp: scWhatsapp, scRapido: scRapido, scQta: scQta, scApriMetro: scApriMetro, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
+    asSetTab: asSetTab, siriChiave: siriChiave, siriCopia: siriCopia, scSpunta: scSpunta, scElimina: scElimina, scWhatsapp: scWhatsapp, scRapido: scRapido, scQta: scQta, scApriMetro: scApriMetro, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
     asFormField: asFormField, asFormTipo: asFormTipo, asFormPerson: asFormPerson, asFormOra: asFormOra, asInvia: asInvia,
     asDecidi: asDecidi, asAnnulla: asAnnulla, asCellClick: asCellClick, asEditSaldo: asEditSaldo,
     asTipoField: asTipoField, asTipoColore: asTipoColore, asAddTipo: asAddTipo, asDelTipo: asDelTipo,
