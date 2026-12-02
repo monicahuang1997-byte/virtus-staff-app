@@ -250,6 +250,19 @@
   .dash-3{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;}
   .dash-col{display:flex;flex-direction:column;gap:14px;min-width:0;}
   .dash-card{background:var(--card);border-radius:20px;padding:16px;}
+  .dsw{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;-webkit-overflow-scrolling:touch;}
+  .dsw-day{flex:1 1 0;min-width:122px;overflow:hidden;scroll-snap-align:start;background:rgba(20,15,40,0.035);border-radius:14px;padding:8px;min-height:90px;}
+  .dsw-today{background:oklch(0.95 0.04 230);box-shadow:inset 0 0 0 2px var(--accent);}
+  .dsw-h{font-size:12px;font-weight:800;margin-bottom:6px;display:flex;justify-content:space-between;}
+  .dsw-h small{font-weight:700;color:var(--text-muted2);}
+  .dsw-p{display:flex;align-items:center;flex-wrap:wrap;column-gap:6px;row-gap:1px;font-size:12.5px;padding:3px 0;line-height:1.2;}
+  .dsw-p i{flex:none;width:9px;height:9px;border-radius:50%;}
+  .dsw-p b{font-weight:700;}
+  .dsw-p span{color:var(--text-muted);font-size:11.5px;white-space:nowrap;}
+  .dsw-me{background:rgba(255,255,255,0.8);border-radius:8px;margin:0 -4px;padding:3px 4px;}
+  .dsw-nav{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:var(--text-muted);}
+  .dsw-nav button{background:rgba(20,15,40,0.06);border:none;border-radius:50%;width:26px;height:26px;font-size:15px;font-weight:800;}
+  .dsw-wide{margin-bottom:14px;}
   .dash-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;}
   .dash-title{font-family:Nunito,sans-serif;font-weight:800;font-size:16px;display:flex;align-items:center;gap:8px;}
   .dash-title .ico{width:20px;height:20px;color:var(--accent2);}
@@ -3458,6 +3471,7 @@
       .forEach(function(s){ ensureLoaded(s); });
     if (man) ['Scorte','Manutenzione','Richieste_Turno'].forEach(function(s){ ensureLoaded(s); });
     var col1 = dashCard(icona('calendario') + (cucinaInRotazione(state.user.nome) ? 'I miei prossimi giorni' : 'I miei prossimi turni'), dashLink(cucinaInRotazione(state.user.nome) ? 'Calendario →' : 'Vedi tutti →', 'App.goto(\'' + (canManageTurni(state.user) ? 'planner' : 'turni') + '\')'), dashMieiTurni()) +
+      '<!--SETT-->' +
       dashCard(icona('persone') + 'Oggi alla Virtus', '', dashOggi());
     var esa = state.cache.Piatti ? ptEsauriti() : [];
     var col2 = (esa.length ? '<div class="dash-card" style="box-shadow:inset 4px 0 0 var(--danger);"><div class="dash-head"><div class="dash-title" style="color:var(--danger);">🚫 Piatti esauriti (' + esa.length + ')</div>' + dashLink('Vedi →', 'App.goto(\'piatti\')') + '</div>' + dashEsauriti() + '</div>' : '') +
@@ -3466,8 +3480,70 @@
     var col3 = dashCard(icona('ombrellone') + 'Le mie ferie', dashLink('Apri →', 'App.goto(\'assenze\')'), dashFerie()) +
       dashCard(icona('stella') + 'Prossimi eventi', '<span>' + (tit ? dashLink('+ Aggiungi', 'App.evOpen(\'\')') : '') + dashLink('Tutti →', 'App.newsVai(\'eventi\')') + '</span>', dashEventi());
     var tre = usaBarraLaterale() || (man && window.innerWidth >= 900);
-    return '<div class="dash' + (tre ? ' dash-3' : '') + '"><div class="dash-col">' + col1 + '</div><div class="dash-col">' + col2 + '</div><div class="dash-col">' + col3 + '</div></div>';
+    var sett = dashCard(icona('griglia') + 'Turni della settimana', dashSettNav(), dashSettimana());
+    col1 = col1.replace('<!--SETT-->', tre ? '' : sett);
+    return (tre ? '<div class="dsw-wide">' + sett + '</div>' : '') + '<div class="dash' + (tre ? ' dash-3' : '') + '"><div class="dash-col">' + col1 + '</div><div class="dash-col">' + col2 + '</div><div class="dash-col">' + col3 + '</div></div>';
   }
+
+  // Turni della settimana di tutti (solo il proprio reparto; la direzione vede sala e cucina)
+  function oraBreve(h){ return String(h === 24 ? 24 : h % 24); }
+  function dashSettimana(){
+    var c = state.cache;
+    if (!c.Turni || !c.Utenti) return DASH_LOAD;
+    var off = state.dashSett || 0, lun = addDays(mondayOf(new Date()), off * 7), t = todayStr(), me = state.user.nome.toLowerCase();
+    var tutti = isManager(state.user) || canManageTurni(state.user);
+    var vedeCucina = tutti || vedeReparto('cucina');
+    var giorni = '';
+    for (var i = 0; i < 7; i++) {
+      var dt = addDays(lun, i), ds = fmtDate(dt), per = {}, ord = [];
+      c.Turni.forEach(function(r){
+        if (String(val(r,'data')).slice(0,10) !== ds) return;
+        var nm = String(val(r,'dipendente')||'').trim(), rp = String(val(r,'reparto')||'').toLowerCase();
+        if (rp !== 'sala' && rp !== 'cucina') rp = repartoDi(nm) === 'cucina' ? 'cucina' : 'sala';
+        if (!nm || !(tutti || vedeReparto(rp))) return;
+        var oi = parseHourStr(val(r,'ora inizio')), of = parseHourStr(val(r,'ora fine'));
+        if (oi == null || of == null) return;
+        if (!per[nm]) { per[nm] = { nome: nm, start: oi, orari: [] }; ord.push(nm); }
+        per[nm].start = Math.min(per[nm].start, oi);
+        per[nm].orari.push(oraBreve(oi) + '–' + oraBreve(of));
+      });
+      var righe = ord.map(function(n){ return per[n]; }).sort(function(a,b){ return a.start - b.start; }).map(function(x){
+        return { nome: x.nome, txt: x.orari.join(' · ') };
+      });
+      if (vedeCucina) Object.keys(cucinaRegola(ds).map).forEach(function(k){
+        var nm = cucinaNome(k); if (per[nm]) return;
+        var g = cucinaGiorno(nm, ds);
+        if (g && g.tipo === 'lavoro') righe.push({ nome: nm, txt: g.label === 'Pranzo e cena' ? 'pranzo e cena' : g.label.toLowerCase() });
+      });
+      if (c.Assenze) asRows().forEach(function(a){
+        if (a.stato !== 'approvata' || a.dal > ds || a.al < ds || per[a.nome]) return;
+        if (!(tutti || a.nome.toLowerCase() === me)) return;
+        righe.push({ nome: a.nome, txt: a.tipo.toLowerCase(), assente: true });
+      });
+      var ev = evDi(ds);
+      giorni += '<div class="dsw-day' + (ds === t ? ' dsw-today' : '') + '"' + (ds === t ? ' id="dsw-oggi"' : '') + '>' +
+        '<div class="dsw-h">' + (ds === t ? 'Oggi' : GIORNI_LABELS[i] + ' ' + dt.getDate()) + '<small>' + righe.filter(function(x){ return !x.assente; }).length + '</small></div>' +
+        (ev.length ? '<div class="dsw-p" style="color:var(--accent2);font-weight:700;">' + iconaS('stella') + ' ' + esc(ev[0].titolo) + '</div>' : '') +
+        (righe.length ? righe.map(function(x){
+          var pc = personColor(x.nome), io = x.nome.toLowerCase() === me;
+          return '<div class="dsw-p' + (io ? ' dsw-me' : '') + '"' + (x.assente ? ' style="opacity:0.5;"' : '') + '><i style="background:' + pc.bg + ';"></i><b>' + esc(x.nome) + '</b><span>' + esc(x.txt) + '</span></div>';
+        }).join('') : '<div class="dsw-p"><span>Nessun turno</span></div>') + '</div>';
+    }
+    // Sul telefono la striscia parte da oggi (solo la prima volta, poi resta dove la lasci)
+    if (off === 0 && !state.dswScrollato) setTimeout(function(){
+      var el = document.getElementById('dsw-oggi');
+      var box = el && el.parentNode;
+      if (box && box.scrollWidth > box.clientWidth + 4) box.scrollLeft = el.offsetLeft - box.offsetLeft; // solo se i giorni non ci stanno (telefono)
+      if (box) state.dswScrollato = true;
+    }, 0);
+    return '<div class="dsw">' + giorni + '</div>';
+  }
+  function dashSettNav(){
+    var off = state.dashSett || 0, lun = addDays(mondayOf(new Date()), off * 7), dom = addDays(lun, 6);
+    return '<span class="dsw-nav"><button onclick="App.dashSettSposta(-1)">‹</button>' + lun.getDate() + ' ' + MESI_SHORT[lun.getMonth()] + ' – ' + dom.getDate() + ' ' + MESI_SHORT[dom.getMonth()] +
+      '<button onclick="App.dashSettSposta(1)">›</button></span>';
+  }
+  function dashSettSposta(n){ state.dashSett = (state.dashSett || 0) + n; state.dswScrollato = state.dashSett !== 0; render(); }
 
   function dashMieiTurni(){
     var c = state.cache;
@@ -5111,7 +5187,7 @@
     plDragStart: plDragStart, plDragOver: plDragOver, plDragLeave: plDragLeave, plDragEnd: plDragEnd, plDrop: plDrop, plDropAzione: plDropAzione,
     plToggleDup: plToggleDup, plDuplica: plDuplica, plSpostaA: plSpostaA,
     rpPersona: rpPersona, rpShiftMonth: rpShiftMonth, rpEsporta: rpEsporta,
-    openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, tdVista: tdVista, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
+    openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, dashSettSposta: dashSettSposta, tdVista: tdVista, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
     asSetTab: asSetTab, siriChiave: siriChiave, siriCopia: siriCopia, scSpunta: scSpunta, scElimina: scElimina, scWhatsapp: scWhatsapp, scRapido: scRapido, scQta: scQta, scApriMetro: scApriMetro, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
     asFormField: asFormField, asFormTipo: asFormTipo, asFormPerson: asFormPerson, asFormOra: asFormOra, asInvia: asInvia,
     asDecidi: asDecidi, asAnnulla: asAnnulla, asCellClick: asCellClick, asEditSaldo: asEditSaldo,
