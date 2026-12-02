@@ -205,6 +205,18 @@
   .btn-danger-soft{width:100%;background:oklch(0.95 0.03 30);color:oklch(0.45 0.16 30);border:none;border-radius:14px;padding:12px;font-weight:800;font-size:14px;margin-top:10px;}
   .pl-sub{font-size:13px;color:var(--text-muted);margin:-8px 0 16px;}
   .pl-cuc-full,.plm-cuc-full{min-height:8px;}
+  .scf-row{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:14px;padding:9px 12px;margin-top:8px;}
+  .scf-on{box-shadow:inset 4px 0 0 var(--accent);}
+  .scf-name{flex:1;min-width:0;font-weight:700;font-size:14.5px;}
+  .scf-name small{display:block;font-weight:500;font-size:11.5px;color:var(--text-muted);margin-top:1px;}
+  .scf-step{display:flex;align-items:center;gap:6px;flex:none;}
+  .scf-step button{width:34px;height:34px;border-radius:50%;border:none;background:rgba(20,15,40,0.07);font-size:19px;font-weight:800;color:inherit;}
+  .scf-step button:disabled{opacity:0.35;}
+  .scf-step b{min-width:26px;text-align:center;font-size:16px;}
+  .scf-u{font-size:11.5px;color:var(--text-muted);width:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .scf-chk{flex:none;width:26px;height:26px;border-radius:50%;border:2px solid rgba(20,15,40,0.25);background:none;}
+  .scf-nota{width:100%;min-height:80px;background:var(--card);border:1px solid rgba(20,15,40,0.1);border-radius:14px;padding:12px;font-size:14px;font-family:inherit;color:var(--text);}
+  .scf-azioni{display:flex;gap:8px;margin-top:12px;}
   .sc-check{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);border:none;border-radius:14px;padding:13px 14px;margin-top:8px;font-size:15px;color:inherit;}
   .sc-box{flex:none;width:24px;height:24px;border-radius:8px;border:2px solid rgba(20,15,40,0.25);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:14px;}
   .sc-check-on{opacity:0.55;}
@@ -823,6 +835,8 @@
       state.cache[sheet] = data;
       if (sheet === 'Utenti' && state.usersLoaded) state.users = data.filter(function(u){ return String(val(u,'nome')||'').trim() && tipoOf(u) === 'fisso'; });
       if (state.activeModal || state.busy) { daRidisegnare = true; return; } // si aggiorna alla chiusura della finestra
+      var foc = document.activeElement;
+      if (foc && /^(TEXTAREA|INPUT)$/.test(foc.tagName)) { daRidisegnare = true; return; } // non disturbo chi sta scrivendo
       render();
     });
   }
@@ -1438,12 +1452,10 @@
   function renderManutenzione(){ return renderIssueScreen('Manutenzione', 'manutenzioneFilter', 'problema', 'guasto', 'Manutenzione'); }
 
   // ---------- Scorte (raggruppate per fornitore) ----------
-  function renderScorte(){
-    ensureLoaded('Scorte');
-    ensureLoaded('Catalogo_Fornitori');
+  function renderScorteStorico(){
     var rows = state.cache.Scorte;
-    var f = state.filters.scorteFilter;
-    var chips = ['aperte','risolte','tutte'].map(function(k){
+    var f = state.filters.scorteFilter === 'tutte' ? 'tutte' : 'risolte';
+    var chips = ['risolte','tutte'].map(function(k){
       var lbl = { aperte:'Da ordinare', risolte:'Ordinati', tutte:'Tutte' }[k];
       return '<button class="chip ' + (f===k?'chip-active':'') + '" onclick="App.setFilter(\'scorteFilter\',\'' + k + '\')">' + lbl + '</button>';
     }).join('');
@@ -1502,9 +1514,217 @@
       }).join('');
       body = (f === 'aperte' ? scRapidiHtml(rows) : '') + (sectionsHtml || '<div class="empty-state">Nessuna segnalazione.</div>');
     }
-    var addBtn = '<button class="btn-round" onclick="App.openModal(\'scorta\')">+</button>';
-    var repChips = '';
-    return '<div>' + renderTopBarWithAction('Ordini da fare', addBtn) + repChips + '<div class="chip-row">' + chips + '</div>' + body + '</div>';
+    return '<div class="chip-row">' + chips + '</div>' + body;
+  }
+
+  // ---------- ORDINI: un fornitore alla volta, lista con quantità + note + WhatsApp ----------
+  function scKey(fo, pr){ return String(fo||'').trim().toLowerCase() + '|' + String(pr||'').trim().toLowerCase(); }
+  function scNum(q){ q = String(q||'').trim(); if (!q) return 0; var m = q.match(/^(\d+(?:[.,]\d+)?|½)/); if (!m) return 1; return m[1] === '½' ? 0.5 : parseFloat(m[1].replace(',', '.')); }
+  function scUnitaDa(q){ return String(q||'').trim().replace(/^(\d+(?:[.,]\d+)?|½)\s*/, '').trim(); }
+  function scFmt(n){ return String(Math.round(n * 10) / 10).replace('.', ','); }
+  function scDelReparto(r){ return String(val(r,'reparto')||'').toLowerCase() === 'cucina' ? 'cucina' : 'sala'; }
+  function scVisibile(r){ var rep = scRep(); return rep === 'tutti' || scDelReparto(r) === rep; }
+  // Riga aperta (da ordinare) di un prodotto
+  function scRigaAperta(fo, pr){
+    var k = scKey(fo, pr);
+    return (state.cache.Scorte || []).find(function(r){ return !scPreso(r) && scVisibile(r) && scKey(val(r,'fornitore'), val(r,'prodotto')) === k; });
+  }
+  function scFornitori(){
+    var forn = fornitoriAttivi().slice();
+    var altri = (state.cache.Scorte || []).some(function(r){
+      if (scPreso(r) || !scVisibile(r)) return false;
+      var fo = String(val(r,'fornitore')||'').trim().toLowerCase();
+      return !forn.some(function(x){ return x.toLowerCase() === fo; });
+    });
+    if (altri) forn.push('Altro');
+    return forn;
+  }
+  function scDiAltro(r, forn){ var fo = String(val(r,'fornitore')||'').trim().toLowerCase(); return !forn.some(function(x){ return x !== 'Altro' && x.toLowerCase() === fo; }); }
+  // Prodotti di un fornitore: quelli del catalogo + quelli chiesti a voce o a mano che non sono in lista
+  function scProdotti(fo){
+    var forn = scFornitori(), lista = [], visti = {};
+    if (fo !== 'Altro') (state.cache.Catalogo_Fornitori || []).forEach(function(c){
+      if (String(val(c,'fornitore')||'').trim().toLowerCase() !== fo.toLowerCase()) return;
+      var pr = String(val(c,'prodotto')||'').trim(); if (!pr || visti[pr.toLowerCase()]) return;
+      visti[pr.toLowerCase()] = true;
+      lista.push({ fo: fo, pr: pr, unita: String(val(c,'unità')||val(c,'unita')||'').trim(), catId: String(val(c,'id')||''), inLista: true });
+    });
+    (state.cache.Scorte || []).forEach(function(r){
+      if (scPreso(r) || !scVisibile(r)) return;
+      var rf = String(val(r,'fornitore')||'').trim();
+      if (fo === 'Altro' ? !scDiAltro(r, forn) : rf.toLowerCase() !== fo.toLowerCase()) return;
+      var pr = String(val(r,'prodotto')||'').trim(); if (!pr || visti[pr.toLowerCase()]) return;
+      visti[pr.toLowerCase()] = true;
+      lista.push({ fo: fo === 'Altro' ? rf : fo, pr: pr, unita: scUnitaDa(val(r,'quantità')||val(r,'quantita')), inLista: false });
+    });
+    return lista;
+  }
+  function scQtaDi(it){
+    var k = scKey(it.fo, it.pr);
+    if (state.scQ && state.scQ[k] != null) return state.scQ[k];
+    var r = scRigaAperta(it.fo, it.pr);
+    return r ? scNum(val(r,'quantità')||val(r,'quantita')) || 1 : 0;
+  }
+  function scNotaDi(fo){
+    if (state.scNoteB && state.scNoteB[fo] != null) return state.scNoteB[fo];
+    var r = (state.cache.Note_Ordini || []).find(function(x){ return String(val(x,'fornitore')||'').trim().toLowerCase() === fo.toLowerCase(); });
+    return r ? String(val(r,'testo')||'') : '';
+  }
+  function renderScorte(){
+    ['Scorte','Catalogo_Fornitori','Note_Ordini'].forEach(function(x){ ensureLoaded(x); });
+    var c = state.cache;
+    var addBtn = '<button class="btn-round" onclick="App.scAggiungiAMano()">+</button>';
+    var top = renderTopBarWithAction('Ordini da fare', addBtn);
+    if (!c.Scorte || !c.Catalogo_Fornitori || !c.Note_Ordini) return '<div>' + top + '<div class="center-loading">Carico…</div></div>';
+    setSeen('Scorte', rowsLatestTs(c.Scorte, false));
+    var forn = scFornitori();
+    if (!state.scForn || (state.scForn !== '__storico' && forn.indexOf(state.scForn) === -1)) {
+      state.scForn = forn.find(function(f){ return scProdotti(f).some(function(it){ return scQtaDi(it) > 0; }); }) || forn[0];
+    }
+    var cur = state.scForn;
+    var chips = '<div class="chip-row" style="flex-wrap:wrap;">' + forn.map(function(f){
+      var n = scProdotti(f).filter(function(it){ return scQtaDi(it) > 0; }).length;
+      return '<button class="chip ' + (cur === f ? 'chip-active' : '') + '" onclick="App.scVai(\'' + esc(f) + '\')">' + esc(f) + (n ? '<span class="as-count">' + n + '</span>' : '') + '</button>';
+    }).join('') + '<button class="chip ' + (cur === '__storico' ? 'chip-active' : '') + '" onclick="App.scVai(\'__storico\')">Storico</button></div>';
+    if (cur === '__storico') return '<div>' + top + chips + renderScorteStorico() + '</div>';
+    var items = scProdotti(cur);
+    state.scItems = items;
+    var spesa = scSpesa(cur), edit = !!state.scEdit;
+    var righe = items.map(function(it, i){
+      var n = scQtaDi(it), row = scRigaAperta(it.fo, it.pr), id = row ? String(row[findKey(row,'ID')] || '') : '';
+      var chi = row ? String(val(row,'segnalato da')||'') : '';
+      return '<div class="scf-row' + (n > 0 ? ' scf-on' : '') + '">' +
+        (spesa && n > 0 && id && !/^tmp/.test(id) ? '<button class="scf-chk" title="Preso" onclick="App.scSpunta(\'' + esc(id) + '\')"></button>' : '') +
+        '<div class="scf-name">' + esc(it.pr) + (chi && n > 0 ? '<small>' + (it.inLista ? '' : 'fuori lista · ') + 'chiesto da ' + esc(chi) + '</small>' : (!it.inLista ? '<small>fuori lista</small>' : '')) + '</div>' +
+        '<div class="scf-step"><button onclick="App.scStep(' + i + ',-1)"' + (n <= 0 ? ' disabled' : '') + '>–</button><b>' + (n > 0 ? scFmt(n) : '0') + '</b><button onclick="App.scStep(' + i + ',1)">+</button>' +
+        '<span class="scf-u">' + esc(it.unita || '') + '</span></div>' +
+        (edit && it.inLista ? '<button class="as-x" title="Togli dalla lista" onclick="App.scCatElimina(' + i + ')">&times;</button>' : '') + '</div>';
+    }).join('');
+    if (!items.length) righe = '<div class="empty-hint">Nessun prodotto in lista per ' + esc(cur) + '. Tocca "Modifica lista" per aggiungere i prodotti abituali.</div>';
+    // Metro: presi oggi (si possono rimettere in lista)
+    var presi = spesa ? (c.Scorte || []).filter(function(r){
+      return scPreso(r) && scVisibile(r) && String(val(r,'fornitore')||'').trim().toLowerCase() === cur.toLowerCase() && String(val(r,'risolto il')||'').slice(0,10) === todayStr();
+    }) : [];
+    var presiHtml = presi.length ? '<div class="section-label">Presi oggi</div>' + presi.map(function(r){
+      return '<button class="sc-check sc-check-on" onclick="App.scSpunta(\'' + esc(r[findKey(r,'ID')]) + '\')"><span class="sc-box">✓</span><span class="sc-txt">' + esc(val(r,'prodotto')) + scQtaHtml(r) + '<small>Preso da ' + esc(val(r,'risolto da')) + ' · tocca per rimetterlo</small></span></button>';
+    }).join('') : '';
+    var editHtml = edit ? '<div class="as-card"><div class="as-title">Aggiungi alla lista di ' + esc(cur) + '</div>' +
+      '<div class="field"><div class="field-label">Prodotto</div><input id="scf-nuovo" placeholder="Es. Pane da toast"/></div>' +
+      '<div class="field"><div class="field-label">Unità (facoltativa)</div><input id="scf-unita" placeholder="conf, kg, casse, pz…" list="scf-unita-l"/>' +
+      '<datalist id="scf-unita-l">' + ['conf','kg','pz','casse','latte','bottiglie','buste','mazzi','cartoni','vaschette'].map(function(u){ return '<option value="' + u + '">'; }).join('') + '</datalist></div>' +
+      '<button class="btn-submit" onclick="App.scCatAggiungi()">Aggiungi alla lista</button></div>' : '';
+    var nota = cur === 'Altro' ? '' : '<div class="section-label">Note / altro</div><textarea class="scf-nota" placeholder="Cose fuori lista, es. tovaglioli rossi 2 pacchi" oninput="App.scNotaScrivi(\'' + esc(cur) + '\', this.value)" onblur="App.scNotaSalva(\'' + esc(cur) + '\')">' + esc(scNotaDi(cur)) + '</textarea>';
+    var azioni = '<div class="scf-azioni"><button class="sc-wa" style="flex:1;padding:12px;font-size:14px;" onclick="App.scInvia(\'' + esc(cur) + '\',\'wa\')">Invia WhatsApp</button>' +
+      '<button class="pl-btn" style="flex:none;" onclick="App.scInvia(\'' + esc(cur) + '\',\'copia\')">Copia</button></div>';
+    var modifica = cur === 'Altro' ? '' : '<button class="dash-link" style="padding:12px 0 0;" onclick="App.scModifica()">' + (edit ? '✓ Fine modifica' : '✎ Modifica lista') + '</button>';
+    return '<div>' + top + chips + righe + modifica + editHtml + nota + azioni + presiHtml + '</div>';
+  }
+  function scVai(f){ state.scForn = f; state.scEdit = false; render(); }
+  function scModifica(){ state.scEdit = !state.scEdit; render(); }
+  function scAggiungiAMano(){ var f = state.scForn; openModal('scorta'); if (f && f !== '__storico' && f !== 'Altro') { state.form.fornitore = f; render(); } }
+  // + e –: lo schermo cambia subito, il salvataggio parte dopo un attimo (così si può toccare più volte di fila)
+  function scStep(i, d){
+    var it = (state.scItems || [])[i]; if (!it) return;
+    var k = scKey(it.fo, it.pr);
+    if (!state.scQ) state.scQ = {};
+    if (!state.scPend) state.scPend = {};
+    var n = Math.max(0, scQtaDi(it) + d);
+    state.scQ[k] = n;
+    var p = state.scPend[k] || (state.scPend[k] = { it: it });
+    p.it = it;
+    clearTimeout(p.timer);
+    p.timer = setTimeout(function(){ p.timer = null; scFlush(k); }, 700);
+    render();
+  }
+  function scRicarica(fatto){
+    apiGet('Scorte').then(function(data){
+      if (data) { state.cache.Scorte = data; caricatoIl.Scorte = Date.now(); }
+      if (fatto) fatto();
+      render();
+    });
+  }
+  function scFlush(k){
+    var p = state.scPend && state.scPend[k]; if (!p) return;
+    if (p.inflight) { p.ancora = true; return; }
+    var it = p.it, n = state.scQ[k], row = scRigaAperta(it.fo, it.pr);
+    var id = row ? String(row[findKey(row,'ID')] || '') : '';
+    var q = n > 0 ? scFmt(n) + (it.unita ? ' ' + it.unita : '') : '';
+    var req;
+    if (row && id) req = n > 0 ? { sheet: 'Scorte', action: 'update', id: id, data: { 'Quantità': q } } : { sheet: 'Scorte', action: 'delete', id: id };
+    else if (n > 0) req = { sheet: 'Scorte', data: { Data: todayStr(), 'Segnalato da': state.user.nome, Fornitore: it.fo, Prodotto: it.pr, 'Quantità': q, Note: '', Stato: 'da ordinare', Reparto: scRepDi(it.fo) } };
+    else { delete state.scPend[k]; delete state.scQ[k]; render(); return; }
+    p.inflight = true;
+    apiPost(req).then(function(res){
+      if (res && res.error && !res.auth) alert(res.error);
+      scRicarica(function(){
+        p.inflight = false;
+        if (p.ancora) { p.ancora = false; scFlush(k); }
+        else if (!p.timer) { delete state.scPend[k]; delete state.scQ[k]; }
+      });
+    });
+  }
+  function scNotaScrivi(fo, v){ if (!state.scNoteB) state.scNoteB = {}; state.scNoteB[fo] = v; }
+  function scNotaSalva(fo, poi){
+    if (!state.scNoteB || state.scNoteB[fo] == null) { if (poi) poi(); return; }
+    var testo = String(state.scNoteB[fo]);
+    var r = (state.cache.Note_Ordini || []).find(function(x){ return String(val(x,'fornitore')||'').trim().toLowerCase() === fo.toLowerCase(); });
+    if (r && String(val(r,'testo')||'') === testo) { delete state.scNoteB[fo]; if (poi) poi(); return; }
+    var data = { Testo: testo, 'Aggiornato da': state.user.nome, 'Aggiornato il': todayStr() + ' ' + nowTime() };
+    var req = r ? { sheet: 'Note_Ordini', action: 'update', matchField: 'Fornitore', matchValue: fo, data: data }
+      : { sheet: 'Note_Ordini', data: Object.assign({ Fornitore: fo, Reparto: scRepDi(fo) }, data) };
+    apiPost(req).then(function(res){
+      if (res && res.error && !res.auth) alert(res.error);
+      apiGet('Note_Ordini').then(function(d){ if (d) { state.cache.Note_Ordini = d; caricatoIl.Note_Ordini = Date.now(); } delete state.scNoteB[fo]; if (poi) poi(); render(); });
+    });
+  }
+  function scMessaggio(fo){
+    var righe = scProdotti(fo).map(function(it){ var n = scQtaDi(it); return n > 0 ? '• ' + it.pr + ': ' + scFmt(n) + (it.unita ? ' ' + it.unita : '') : ''; }).filter(Boolean);
+    var nota = String(scNotaDi(fo) || '').trim();
+    if (!righe.length && !nota) return '';
+    return 'Buongiorno! Ordine per la Virtus Tennis' + (fo !== 'Altro' ? ' (' + fo + ')' : '') + ':\n' + righe.join('\n') + (nota ? (righe.length ? '\n\n' : '') + nota : '') + '\nGrazie!';
+  }
+  function scInvia(fo, modo){
+    scNotaSalva(fo, function(){
+      var msg = scMessaggio(fo);
+      if (!msg) { alert('La lista di ' + fo + ' è vuota.'); return; }
+      if (modo === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
+      else { try { navigator.clipboard.writeText(msg).then(function(){}, function(){ prompt('Copia il messaggio:', msg); }); } catch (e) { prompt('Copia il messaggio:', msg); } }
+      setTimeout(function(){
+        if (!confirm((modo === 'wa' ? 'Hai inviato l\'ordine?' : 'Messaggio copiato.') + ' Vuoi svuotare la lista di ' + fo + '? I prodotti passano nello Storico come ordinati.')) return;
+        var aperti = (state.cache.Scorte || []).filter(function(r){
+          if (scPreso(r) || !scVisibile(r)) return false;
+          return fo === 'Altro' ? scDiAltro(r, scFornitori()) : String(val(r,'fornitore')||'').trim().toLowerCase() === fo.toLowerCase();
+        });
+        var chain = Promise.resolve();
+        aperti.forEach(function(r){
+          chain = chain.then(function(){ return apiPost({ sheet: 'Scorte', action: 'update', id: r[findKey(r,'ID')], data: { Stato: 'risolto', 'Risolto da': state.user.nome, 'Risolto il': todayStr() + ' ' + nowTime() } }); });
+        });
+        if (fo !== 'Altro' && String(scNotaDi(fo)).trim()) chain = chain.then(function(){ scNotaScrivi(fo, ''); return new Promise(function(ok){ scNotaSalva(fo, ok); }); });
+        chain.then(function(){ scRicarica(); });
+      }, modo === 'wa' ? 1200 : 300);
+    });
+  }
+  function scCatAggiungi(){
+    var cur = state.scForn, el = document.getElementById('scf-nuovo'), eu = document.getElementById('scf-unita');
+    var pr = el ? el.value.trim() : '', un = eu ? eu.value.trim() : '';
+    if (!pr) { alert('Scrivi il nome del prodotto'); return; }
+    if (scProdotti(cur).some(function(it){ return it.inLista && it.pr.toLowerCase() === pr.toLowerCase(); })) { alert(pr + ' è già nella lista.'); return; }
+    pr = pr.charAt(0).toUpperCase() + pr.slice(1);
+    apiPost({ sheet: 'Catalogo_Fornitori', data: { ID: Date.now() + '-c', Fornitore: cur, Prodotto: pr, 'Unità': un, Reparto: scRepDi(cur) } }).then(function(res){
+      if (res && res.error) { if (!res.auth) alert(res.error); return; }
+      apiGet('Catalogo_Fornitori').then(function(d){ if (d) { state.cache.Catalogo_Fornitori = d; caricatoIl.Catalogo_Fornitori = Date.now(); } render();
+        var e2 = document.getElementById('scf-nuovo'); if (e2) e2.focus(); });
+    });
+  }
+  function scCatElimina(i){
+    var it = (state.scItems || [])[i]; if (!it || !it.inLista) return;
+    if (!confirm('Togliere "' + it.pr + '" dalla lista di ' + it.fo + '?')) return;
+    var req = it.catId ? { sheet: 'Catalogo_Fornitori', action: 'delete', id: it.catId } : { sheet: 'Catalogo_Fornitori', action: 'delete', matchField: 'Prodotto', matchValue: it.pr };
+    state.cache.Catalogo_Fornitori = (state.cache.Catalogo_Fornitori || []).filter(function(c){
+      return !(String(val(c,'fornitore')||'').trim().toLowerCase() === it.fo.toLowerCase() && String(val(c,'prodotto')||'').trim().toLowerCase() === it.pr.toLowerCase());
+    });
+    render();
+    apiPost(req).then(function(res){ if (res && res.error && !res.auth) alert(res.error); });
   }
 
   // Fornitori con la lista da spuntare (spesa fatta di persona) e fornitori a cui si scrive su WhatsApp
@@ -1587,7 +1807,7 @@
     });
   }
   function scQta(p, v){ var f = state.form; if (!f) return; if (!f.qta) f.qta = {}; f.qta[p] = v; }
-  function scApriMetro(){ state.scRep = 'cucina'; state.filters.scorteFilter = 'aperte'; goto('scorte'); }
+  function scApriMetro(){ state.scForn = 'Metro'; state.scEdit = false; goto('scorte'); }
 
   function resolveIssue(sheetName, id){
     apiPost({ sheet: sheetName, action: 'update', id: id, data: { Stato: 'risolto', 'Risolto da': state.user.nome } })
@@ -5245,7 +5465,7 @@
     plToggleDup: plToggleDup, plDuplica: plDuplica, plSpostaA: plSpostaA,
     rpPersona: rpPersona, rpShiftMonth: rpShiftMonth, rpEsporta: rpEsporta,
     openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, bLetto: bLetto, bToggleDest: bToggleDest, dashSettSposta: dashSettSposta, tdVista: tdVista, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
-    asSetTab: asSetTab, siriChiave: siriChiave, siriCopia: siriCopia, scSpunta: scSpunta, scElimina: scElimina, scWhatsapp: scWhatsapp, scRapido: scRapido, scQta: scQta, scApriMetro: scApriMetro, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
+    asSetTab: asSetTab, siriChiave: siriChiave, siriCopia: siriCopia, scSpunta: scSpunta, scElimina: scElimina, scVai: scVai, scModifica: scModifica, scAggiungiAMano: scAggiungiAMano, scStep: scStep, scNotaScrivi: scNotaScrivi, scNotaSalva: scNotaSalva, scInvia: scInvia, scCatAggiungi: scCatAggiungi, scCatElimina: scCatElimina, scWhatsapp: scWhatsapp, scRapido: scRapido, scQta: scQta, scApriMetro: scApriMetro, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
     asFormField: asFormField, asFormTipo: asFormTipo, asFormPerson: asFormPerson, asFormOra: asFormOra, asInvia: asInvia,
     asDecidi: asDecidi, asAnnulla: asAnnulla, asCellClick: asCellClick, asEditSaldo: asEditSaldo,
     asTipoField: asTipoField, asTipoColore: asTipoColore, asAddTipo: asAddTipo, asDelTipo: asDelTipo,
