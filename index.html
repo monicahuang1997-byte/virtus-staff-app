@@ -250,6 +250,12 @@
   .dash-3{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;}
   .dash-col{display:flex;flex-direction:column;gap:14px;min-width:0;}
   .dash-card{background:var(--card);border-radius:20px;padding:16px;}
+  .b-letto{margin-top:10px;font-size:13px;font-weight:800;color:oklch(0.5 0.13 150);}
+  .b-traccia{margin-top:12px;padding-top:10px;border-top:1px solid rgba(20,15,40,0.07);display:flex;flex-wrap:wrap;gap:6px;}
+  .b-tit{width:100%;font-size:11px;font-weight:800;color:var(--text-muted2);text-transform:uppercase;letter-spacing:0.03em;}
+  .b-ok{background:oklch(0.94 0.06 150);color:oklch(0.38 0.12 150);border-radius:100px;padding:4px 10px;font-size:12px;font-weight:700;}
+  .b-ok small{font-weight:600;opacity:0.75;}
+  .b-no{background:rgba(20,15,40,0.05);color:var(--text-muted);border-radius:100px;padding:4px 10px;font-size:12px;font-weight:600;}
   .dsw{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;-webkit-overflow-scrolling:touch;}
   .dsw-day{flex:1 1 0;min-width:122px;overflow:hidden;scroll-snap-align:start;background:rgba(20,15,40,0.035);border-radius:14px;padding:8px;min-height:90px;}
   .dsw-today{background:oklch(0.95 0.04 230);box-shadow:inset 0 0 0 2px var(--accent);}
@@ -1304,12 +1310,42 @@
   }
 
   // ---------- Bacheca ----------
+  // Destinatari di un avviso (più nomi separati da virgola; vuoto = tutti)
+  function bDest(r){ return String(val(r,'destinatario')||'').split(',').map(function(x){ return x.trim(); }).filter(Boolean); }
+  function bLetture(r){
+    var out = {};
+    String(val(r,'letto da')||'').split(';').forEach(function(x){
+      var p = x.split('@'), n = p[0].trim();
+      if (n) out[n.toLowerCase()] = { nome: n, quando: (p[1] || '').trim() };
+    });
+    return out;
+  }
   function bachecaVisibleRows(rows){
+    var me = state.user.nome.toLowerCase();
     return rows.filter(function(r){
-      var dest = String(val(r,'destinatario')||'').trim();
-      return !dest || dest === state.user.nome || isManager(state.user);
+      var dest = bDest(r);
+      return !dest.length || dest.some(function(n){ return n.toLowerCase() === me; }) || String(val(r,'autore')||'').trim().toLowerCase() === me || isManager(state.user);
     });
   }
+  // "Ho letto": si segna subito sullo schermo, poi si salva
+  function bLetto(id){
+    var r = (state.cache.Bacheca || []).find(function(x){ return String(x[findKey(x,'ID')]) === String(id); });
+    if (!r) return;
+    var k = findKey(r, 'letto da'), quando = todayStr() + ' ' + nowTime();
+    r[k] = (String(r[k] || '').trim() ? String(r[k]).trim() + '; ' : '') + state.user.nome + '@' + quando;
+    render();
+    apiPost({ action: 'letto', id: id }).then(function(res){
+      if (!res || res.error) { if (!(res && res.auth)) alert((res && res.error) || 'Non sono riuscito a salvare, riprova.'); reload('Bacheca'); }
+    });
+  }
+  function bToggleDest(n){
+    var f = state.form; if (!f) return;
+    if (!f.destinatari) f.destinatari = [];
+    if (!n) f.destinatari = [];
+    else { var i = f.destinatari.indexOf(n); if (i === -1) f.destinatari.push(n); else f.destinatari.splice(i, 1); }
+    render();
+  }
+  function quandoBreve(q){ if (!q) return ''; var d = q.slice(0,10).split('-'); return (d[2] ? +d[2] + '/' + +d[1] : '') + (q.length > 11 ? ' ' + q.slice(11,16) : ''); }
   function renderBacheca(){
     ensureLoaded('Bacheca');
     ensureLoaded('Utenti');
@@ -3934,12 +3970,30 @@
     var urg = String(val(r,'priorità') || val(r,'priorita') || '').toLowerCase() === 'urgente';
     var pc = personColor(autore || 'Virtus');
     var puo = id && (autore === state.user.nome || isManager(state.user));
+    var me = state.user.nome.toLowerCase(), dests = bDest(r), letti = bLetture(r), mio = autore.trim().toLowerCase() === me;
+    dest = dests.join(', ');
+    var perMe = !mio && (!dests.length || dests.some(function(n){ return n.toLowerCase() === me; }));
+    var lettura = '';
+    if (perMe) lettura = letti[me] ? '<div class="b-letto">✓ Letto' + (letti[me].quando ? ' · ' + quandoBreve(letti[me].quando) : '') + '</div>'
+      : '<button class="btn-submit" style="margin-top:12px;padding:10px;font-size:14px;" onclick="App.bLetto(\'' + esc(id) + '\')">Ho letto</button>';
+    var traccia = '';
+    if (mio || isManager(state.user)) {
+      if (dests.length) traccia = dests.map(function(n){
+        var l = letti[n.toLowerCase()];
+        return l ? '<span class="b-ok">✓ ' + esc(n) + (l.quando ? ' <small>' + quandoBreve(l.quando) + '</small>' : '') + '</span>' : '<span class="b-no">' + esc(n) + ' · non ancora</span>';
+      }).join('');
+      else {
+        var nomi = Object.keys(letti).map(function(k){ return letti[k].nome; });
+        traccia = nomi.length ? '<span class="b-ok">✓ Letto da ' + nomi.length + ': ' + nomi.map(esc).join(', ') + '</span>' : '<span class="b-no">Nessuno l\'ha ancora letto</span>';
+      }
+      traccia = '<div class="b-traccia"><div class="b-tit">' + (mio ? '📤 Inviato' : 'Letture') + (dests.length ? ' a ' + dests.length + (dests.length === 1 ? ' persona' : ' persone') : ' a tutti') + '</div>' + traccia + '</div>';
+    }
     return '<div class="ev-post' + (urg ? ' news-urg' : '') + '">' +
       '<div class="row-between"><div class="ev-post-a" style="margin:0;"><span class="dash-av" style="background:' + pc.bg + ';color:' + pc.fg + ';">' + esc(initials(autore || '?')) + '</span>' +
       esc(autore) + ' · ' + esc(dataLeggibile(val(r,'data'))) + '</div><span class="news-tag">' + iconaS('megafono') + 'Avviso</span></div>' +
       (urg || dest ? '<div style="margin-top:8px;">' + (urg ? '<span class="td-badge">Urgente</span>' : '') +
         (dest ? '<span class="news-per">Per: ' + esc(dest) + '</span>' : '') + '</div>' : '') +
-      '<div class="ev-post-d" style="font-size:15px;font-weight:600;">' + esc(val(r,'messaggio')) + '</div>' +
+      '<div class="ev-post-d" style="font-size:15px;font-weight:600;">' + esc(val(r,'messaggio')) + '</div>' + lettura + traccia +
       (puo ? '<button class="dash-link" style="padding:10px 0 0;" onclick="App.removeBacheca(\'' + esc(id) + '\')">Elimina</button>' : '') + '</div>';
   }
   function renderNews(){
@@ -3949,7 +4003,7 @@
     var top = '<div class="top-bar"><button class="back-btn" onclick="App.goHome()">‹</button><div class="top-title">Cosa succede</div></div>' +
       '<div class="pl-actions"><button class="pl-btn pl-btn-primary" onclick="App.openModal(\'bacheca\')">+ Avviso</button>' +
       (isTitolare(state.user) ? '<button class="pl-btn" onclick="App.evOpen(\'\')">+ Evento</button>' : '') + '</div>' +
-      '<div class="chip-row">' + [['tutto','Tutto'],['avvisi','Avvisi'],['eventi','Eventi']].map(function(x){
+      '<div class="chip-row">' + [['tutto','Tutto'],['avvisi','Avvisi'],['eventi','Eventi'],['inviati','Inviati da me']].map(function(x){
         return '<button class="chip ' + (f === x[0] ? 'chip-active' : '') + '" onclick="App.newsFiltro(\'' + x[0] + '\')">' + x[1] + '</button>';
       }).join('') + '</div>';
     var c = state.cache;
@@ -3957,11 +4011,12 @@
     setSeen('Bacheca', rowsLatestTs(bachecaVisibleRows(c.Bacheca), true));
     var items = [];
     if (f !== 'eventi') bachecaVisibleRows(c.Bacheca).forEach(function(r){
+      if (f === 'inviati' && String(val(r,'autore')||'').trim().toLowerCase() !== state.user.nome.toLowerCase()) return;
       var id = String(r[findKey(r,'ID')] || ''), urg = String(val(r,'priorità') || val(r,'priorita') || '').toLowerCase() === 'urgente';
       items.push({ ts: parseInt(id.split('-')[0], 10) || tsDaTesto(val(r,'data')), urg: urg, html: avvisoPostHtml(r) });
     });
     var t = todayStr();
-    if (f !== 'avvisi') evRows().forEach(function(e){
+    if (f !== 'avvisi' && f !== 'inviati') evRows().forEach(function(e){
       if (f === 'tutto' && e.al < t) return; // nel feed misto solo eventi non ancora passati
       items.push({ ts: tsDaTesto(e.pubblicato), urg: false, html: evPostHtml(e) }); // senza data di pubblicazione va in fondo
     });
@@ -4826,7 +4881,7 @@
   var MODAL_TITLES = { bacheca: 'Nuovo avviso', scorta: 'Aggiungi ordine', guasto: 'Segnala guasto', nota_turno: 'La tua nota sui turni', set_pin: 'Imposta il tuo PIN' };
 
   function openModal(type){
-    state.form = { locale: LOCALI[0], fornitore: fornitoriAttivi()[0], note: '', messaggio: '', priorita: 'normale', prodotto: '', problema: '', nota: '', pin: '', pinConfirm: '', destinatario: '', selezionati: [] };
+    state.form = { locale: LOCALI[0], fornitore: fornitoriAttivi()[0], note: '', messaggio: '', priorita: 'normale', prodotto: '', problema: '', nota: '', pin: '', pinConfirm: '', destinatario: '', destinatari: [], selezionati: [] };
     state.activeModal = type;
     render();
   }
@@ -5062,12 +5117,14 @@
 
     if (type === 'bacheca') {
       var utentiDest = (state.cache.Utenti || []).filter(function(u){ return String(val(u,'nome')||'').trim(); });
-      var destChips = '<button class="chip-select ' + (!f.destinatario?'chip-select-active':'') + '" onclick="App.selectFormChip(\'destinatario\',\'\')">Tutti</button>' +
+      var dsel = f.destinatari || [];
+      var destChips = '<button class="chip-select ' + (!dsel.length?'chip-select-active':'') + '" onclick="App.bToggleDest(\'\')">Tutti</button>' +
         utentiDest.map(function(u){
           var n = val(u,'nome');
-          return '<button class="chip-select ' + (f.destinatario===n?'chip-select-active':'') + '" onclick="App.selectFormChip(\'destinatario\',\'' + esc(n).replace(/'/g,"\\'") + '\')">' + esc(n) + '</button>';
+          return '<button class="chip-select ' + (dsel.indexOf(n) !== -1?'chip-select-active':'') + '" onclick="App.bToggleDest(\'' + esc(n).replace(/'/g,"\\'") + '\')">' + esc(n) + '</button>';
         }).join('');
-      var destinatarioHtml = '<div class="field-label">Per chi</div><div class="chips-wrap">' + destChips + '</div>';
+      var destinatarioHtml = '<div class="field-label">Per chi (puoi sceglierne più di uno)</div><div class="chips-wrap">' + destChips + '</div>' +
+        '<div class="as-item-sub" style="margin:2px 0 8px;">' + (dsel.length ? 'Lo vedranno solo ' + dsel.join(', ') + ' (e la direzione). Riceveranno una notifica e potranno toccare "Ho letto".' : 'Lo vedranno tutti.') + '</div>';
       body = destinatarioHtml +
         '<div class="field"><div class="field-label">Messaggio</div><textarea oninput="App.updateForm(\'messaggio\', this.value)">' + esc(f.messaggio) + '</textarea></div>' +
         '<div class="field-label">Priorità</div><div class="chips-wrap">' + ['normale','urgente'].map(function(p){
@@ -5126,7 +5183,7 @@
     if (type === 'bacheca') {
       if (!f.messaggio || !f.messaggio.trim()) { alert('Scrivi un messaggio'); return; }
       state.busy = true;
-      apiPost({ sheet: 'Bacheca', data: { Data: todayStr(), Autore: state.user.nome, Messaggio: f.messaggio.trim(), 'Priorità': f.priorita, Destinatario: f.destinatario || '' } })
+      apiPost({ sheet: 'Bacheca', data: { Data: todayStr(), Autore: state.user.nome, Messaggio: f.messaggio.trim(), 'Priorità': f.priorita, Destinatario: (f.destinatari || []).join(', ') } })
         .then(function(){ state.busy = false; closeModal(); reload('Bacheca'); });
     } else if (type === 'scorta') {
       if (!f.prodotto || !f.prodotto.trim()) { alert('Indica il prodotto'); return; }
@@ -5187,7 +5244,7 @@
     plDragStart: plDragStart, plDragOver: plDragOver, plDragLeave: plDragLeave, plDragEnd: plDragEnd, plDrop: plDrop, plDropAzione: plDropAzione,
     plToggleDup: plToggleDup, plDuplica: plDuplica, plSpostaA: plSpostaA,
     rpPersona: rpPersona, rpShiftMonth: rpShiftMonth, rpEsporta: rpEsporta,
-    openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, dashSettSposta: dashSettSposta, tdVista: tdVista, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
+    openAltro: openAltro, ptCerca: ptCerca, ptSenza: ptSenza, ptEsaurito: ptEsaurito, ptOpen: ptOpen, ptField: ptField, ptCat: ptCat, ptAll: ptAll, ptSalva: ptSalva, ptElimina: ptElimina, plSetRep: plSetRep, plTurnoRep: plTurnoRep, scSetRep: scSetRep, chiudiPopupRichieste: chiudiPopupRichieste, newsVai: newsVai, newsFiltro: newsFiltro, tdOpen: tdOpen, tdField: tdField, tdPer: tdPer, tdUrgente: tdUrgente, tdSalva: tdSalva, tdSpunta: tdSpunta, tdElimina: tdElimina, tdFiltro: tdFiltro, bLetto: bLetto, bToggleDest: bToggleDest, dashSettSposta: dashSettSposta, tdVista: tdVista, dashChecklist: dashChecklist, evOpen: evOpen, evReagisci: evReagisci, evFoto: evFoto, evTogliFoto: evTogliFoto, evField: evField, evLuogo: evLuogo, evSalva: evSalva, evElimina: evElimina,
     asSetTab: asSetTab, siriChiave: siriChiave, siriCopia: siriCopia, scSpunta: scSpunta, scElimina: scElimina, scWhatsapp: scWhatsapp, scRapido: scRapido, scQta: scQta, scApriMetro: scApriMetro, crSposta: crSposta, crScegli: crScegli, crSalvaSposta: crSalvaSposta, crAnnulla: crAnnulla, crRegola: crRegola, crRegolaSett: crRegolaSett, crRegolaGiorno: crRegolaGiorno, crSalvaRegola: crSalvaRegola, asShiftYear: asShiftYear, asShiftMonth: asShiftMonth, asOpenRichiesta: asOpenRichiesta,
     asFormField: asFormField, asFormTipo: asFormTipo, asFormPerson: asFormPerson, asFormOra: asFormOra, asInvia: asInvia,
     asDecidi: asDecidi, asAnnulla: asAnnulla, asCellClick: asCellClick, asEditSaldo: asEditSaldo,

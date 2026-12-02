@@ -40,7 +40,7 @@ var SCHEMA = {
   Ferie:              ['ID', 'Data', 'Dipendente', 'Note', 'Creato da'],
   Checklist:          ['Locale', 'Fase', 'Attività'],
   Checklist_Log:      ['ID', 'Data', 'Dipendente', 'Locale', 'Fase', 'Attività', 'Ora'],
-  Bacheca:            ['ID', 'Data', 'Autore', 'Messaggio', 'Priorità', 'Destinatario'],
+  Bacheca:            ['ID', 'Data', 'Autore', 'Messaggio', 'Priorità', 'Destinatario', 'Letto da'],
   Vendita_Prodotto:   ['Categoria', 'Nome prodotto', 'Descrizione', 'Abbinamento', 'Prezzo'],
   Scorte:             ['ID', 'Data', 'Segnalato da', 'Fornitore', 'Prodotto', 'Quantità', 'Note', 'Stato', 'Risolto da', 'Risolto il', 'Reparto'],
   Catalogo_Fornitori: ['Fornitore', 'Prodotto', 'Reparto'],
@@ -184,6 +184,7 @@ function doPost(e) {
     if (action === 'foto_evento') return json_(fotoEvento_(body));
     if (action === 'riposi_regola') return json_(riposiRegola_(body));
     if (action === 'chiave_vocale') return json_(chiaveVocale_(body));
+    if (action === 'letto') { daSegnare = 'Bacheca'; return json_(avvisoLetto_(body)); }
     if (action === 'vocale') {
       var io = userFromToken_(body.token);
       if (!io) return json_({ error: 'Esci e rientra con il tuo PIN.', auth: true });
@@ -456,6 +457,30 @@ function riposiRegola_(body) {
   var desc = Object.keys(giorni).map(function (n) { return n + ' ' + (giorni[n] === 'lun' ? 'lunedì' : 'martedì'); }).join(', ');
   avvisaRiposi_('🔄 Nuova regola riposi cucina', 'Dalla settimana del ' + fmtIt_(dal) + ': ' + desc + ', poi si alternano · da ' + me.nome, me, Object.keys(giorni));
   return { ok: true };
+}
+
+// ---------- AVVISI: "Ho letto" ----------
+// Salva chi ha letto (Nome@data ora; separati da ;) e avvisa chi ha scritto l'avviso
+function avvisoLetto_(body) {
+  var me = userFromToken_(body.token);
+  if (!me) return { error: 'Esci e rientra con il tuo PIN.', auth: true };
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Bacheca');
+  var riga = findRow_(sh, { id: body.id });
+  if (riga < 0) return { error: 'Avviso non trovato (forse è stato eliminato).' };
+  var r = rowAsObj_(sh, riga);
+  var dest = String(r.Destinatario || '').split(',').map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
+  if (dest.length && dest.indexOf(me.nome.toLowerCase()) === -1) return { error: 'Questo avviso non è per te.' };
+  var letti = String(r['Letto da'] || '').split(';').map(function (x) { return x.trim(); }).filter(Boolean);
+  if (letti.some(function (x) { return x.split('@')[0].trim().toLowerCase() === me.nome.toLowerCase(); })) return { ok: true, gia: true };
+  var quando = Utilities.formatDate(new Date(), 'Europe/Rome', 'yyyy-MM-dd HH:mm');
+  letti.push(me.nome + '@' + quando);
+  sh.getRange(riga, ensureHeaders_(sh, ['Letto da']).indexOf('Letto da') + 1).setNumberFormat('@').setValue(letti.join('; '));
+  var autore = String(r.Autore || '').trim();
+  if (autore && autore.toLowerCase() !== me.nome.toLowerCase()) {
+    var msg = String(r.Messaggio || '');
+    try { sendPush_('✓ ' + me.nome + ' ha letto il tuo avviso', msg.length > 80 ? msg.slice(0, 77) + '…' : msg, [autore]); } catch (err) { Logger.log(err.message); }
+  }
+  return { ok: true, quando: quando };
 }
 
 // ---------- COMANDI A VOCE (Siri e microfono dell'app) ----------
@@ -821,8 +846,8 @@ function notifyAfterAdd_(nome, data) {
     if (nome === 'Bacheca') {
       var urgente = String(data['Priorità'] || '').toLowerCase() === 'urgente';
       var titolo = (urgente ? '🔴 Urgente · ' : '📣 ') + 'Bacheca · ' + (data.Autore || '');
-      var dest = String(data.Destinatario || '').trim();
-      sendPush_(titolo, data.Messaggio || '', dest ? [dest] : null);
+      var dest = String(data.Destinatario || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+      sendPush_(titolo, data.Messaggio || '', dest.length ? dest : null);
     } else if (nome === 'Da_Fare') {
       // Per una persona: avviso solo a lei. Per tutti: avviso solo se urgente
       var per = String(data.Per || '').trim(), urg = String(data.Urgente || '') === 'si';
