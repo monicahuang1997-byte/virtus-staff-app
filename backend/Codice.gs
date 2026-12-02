@@ -897,7 +897,8 @@ function sendPush_(titolo, testo, persone) {
     target_channel: 'push',
     headings: { en: titolo, it: titolo },
     contents: { en: testo || ' ', it: testo || ' ' },
-    url: APP_URL
+    url: APP_URL,
+    priority: 10 // priorità alta: consegna il prima possibile (Android sicuro, iPhone decide Apple)
   };
   if (persone && persone.length) payload.include_aliases = { external_id: persone };
   else payload.included_segments = ['Total Subscriptions'];
